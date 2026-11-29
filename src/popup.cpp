@@ -1,12 +1,68 @@
 #include "frost/popup.hpp"
 #include "frost/compositor.hpp"
 #include "frost/input.hpp"
+#include "frost/layer.hpp"
 #include "frost/output.hpp"
 #include "frost/util.hpp"
 #include "frost/window.hpp"
 #include "frost/workspace.hpp"
 
+#include <optional>
+
 namespace frost {
+
+    namespace {
+
+        [[nodiscard]] std::optional<wlr_box> valid_output_box(const Output* output) noexcept {
+            if (!output) {
+                return std::nullopt;
+            }
+            const wlr_box box = output->layout_box();
+            if (box.width > 0 && box.height > 0) {
+                return box;
+            }
+            return std::nullopt;
+        }
+
+        [[nodiscard]] std::optional<wlr_box> resolve_constraint_box(const Compositor& compositor, wlr_xdg_popup* popup,
+                                                                    int root_lx, int root_ly) noexcept {
+            wlr_surface* root_surface = root_popup_parent(popup->parent);
+
+            if (const auto* layer = Layer::try_from(root_surface)) {
+                if (auto box = valid_output_box(layer->output())) {
+                    return box;
+                }
+            } else if (const auto* window = Window::try_from(root_surface)) {
+                const Output* parent_output = window->output();
+                if (window->is_floating() && (!parent_output || !parent_output->animation().is_busy())) {
+                    int parent_sx = 0;
+                    int parent_sy = 0;
+                    if (wlr_surface* parent_surf = wlr_surface_get_root_surface(popup->parent)) {
+                        if (wlr_xdg_surface* parent_xdg = wlr_xdg_surface_try_from_wlr_surface(parent_surf);
+                            parent_xdg && parent_xdg->role == WLR_XDG_SURFACE_ROLE_POPUP && parent_xdg->popup) {
+                            wlr_xdg_popup_get_toplevel_coords(parent_xdg->popup, 0, 0, &parent_sx, &parent_sy);
+                        }
+                    }
+                    const wlr_box& anchor = popup->scheduled.rules.anchor_rect;
+                    const double anchor_lx =
+                        static_cast<double>(root_lx) + parent_sx + anchor.x + (static_cast<double>(anchor.width) / 2.0);
+                    const double anchor_ly = static_cast<double>(root_ly) + parent_sy + anchor.y +
+                                             (static_cast<double>(anchor.height) / 2.0);
+                    if (auto box = valid_output_box(compositor.output_at(anchor_lx, anchor_ly))) {
+                        return box;
+                    }
+                }
+                if (auto box = valid_output_box(parent_output)) {
+                    return box;
+                }
+            } else if (auto box = valid_output_box(compositor.output_at(root_lx, root_ly))) {
+                return box;
+            }
+
+            return valid_output_box(compositor.focused_output());
+        }
+
+    }
 
     Popup::Popup(Compositor& compositor, wlr_xdg_popup* xdg_popup, wlr_scene_tree* root_tree)
         : m_compositor(compositor), m_xdg_popup(xdg_popup), m_root_tree(root_tree) {
@@ -175,19 +231,12 @@ namespace frost {
         int root_ly = 0;
         wlr_scene_node_coords(&m_root_tree->node, &root_lx, &root_ly);
 
-        wlr_output* wlr_out = wlr_output_layout_output_at(m_compositor.output_layout(), root_lx, root_ly);
-        Output* output = m_compositor.output_from_wlr(wlr_out);
-        if (!output) {
-            output = m_compositor.focused_output();
-        }
-
-        if (output) {
-            const wlr_box output_box = output->layout_box();
+        if (const auto output_box = resolve_constraint_box(m_compositor, m_xdg_popup, root_lx, root_ly)) {
             const wlr_box toplevel_space_box{
-                .x = output_box.x - root_lx,
-                .y = output_box.y - root_ly,
-                .width = output_box.width,
-                .height = output_box.height,
+                .x = output_box->x - root_lx,
+                .y = output_box->y - root_ly,
+                .width = output_box->width,
+                .height = output_box->height,
             };
             wlr_xdg_popup_unconstrain_from_box(m_xdg_popup, &toplevel_space_box);
             return;
