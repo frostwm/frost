@@ -351,7 +351,7 @@ namespace frost::layout {
                 return WLR_EDGE_LEFT;
             }
 
-            const wlr_box box = window->geometry_box();
+            const wlr_box box = window->visible_box();
             uint32_t vert_edge = WLR_EDGE_NONE;
             if (stack_idx == 0) {
                 vert_edge = WLR_EDGE_BOTTOM;

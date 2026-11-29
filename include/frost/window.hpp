@@ -77,6 +77,7 @@ namespace frost {
             return s && s->mapped;
         }
         [[nodiscard]] wlr_box geometry_box() const noexcept;
+        [[nodiscard]] wlr_box visible_box() const noexcept;
         [[nodiscard]] bool is_animating() const noexcept { return m_animation.is_active(); }
         [[nodiscard]] bool is_activated() const noexcept { return m_activated; }
         [[nodiscard]] bool is_urgent() const noexcept { return m_urgent; }
@@ -146,6 +147,7 @@ namespace frost {
         void on_destroy();
         void on_set_parent();
         void on_modal_changed();
+        void update_clip(bool force = false) noexcept;
         void update_title(const char* title);
         void update_app_id(const char* app_id);
 
@@ -186,6 +188,9 @@ namespace frost {
     private:
         friend class WindowAnimation;
 
+        [[nodiscard]] std::optional<wlr_box> layout_clip() const noexcept;
+        [[nodiscard]] bool has_clip() const noexcept { return layout_clip().has_value() || m_slide_clip.has_value(); }
+        void clear_layout_clip() noexcept;
         void restore_floating_box() noexcept;
         void save_floating_box() noexcept;
         void reset_placement_state() noexcept;
@@ -205,6 +210,8 @@ namespace frost {
         int m_committed_height = 0;
         int m_border_width = 0;
         int m_border_height = 0;
+        int m_assigned_width = 0;
+        int m_assigned_height = 0;
         uint32_t m_workspace_id = 1;
         std::string m_title;
         std::string m_app_id;

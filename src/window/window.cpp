@@ -86,6 +86,7 @@ namespace frost {
         }
 
         clear_slide_clip();
+        clear_layout_clip();
         snap_animation();
         m_animation.set_has_initial_position(false);
         if (m_ext_toplevel_handle) {
@@ -126,9 +127,11 @@ namespace frost {
             m_committed_height = s->current.height;
             if (m_animation.is_opening()) {
                 m_animation.apply_open_transform();
-            } else if (const wlr_box box = geometry_box();
-                       box.width != m_border_width || box.height != m_border_height) {
-                update_borders();
+            } else {
+                update_clip();
+                if (const wlr_box box = visible_box(); box.width != m_border_width || box.height != m_border_height) {
+                    update_borders();
+                }
             }
             if ((size_changed || pos_changed) && !is_resizing()) {
                 m_compositor.update_cursor_focus();
@@ -157,6 +160,9 @@ namespace frost {
         m_maximized = !m_maximized;
         reset_placement_state();
         apply_maximized(m_maximized);
+        if (is_floating()) {
+            clear_layout_clip();
+        }
         if (is_mapped()) {
             m_compositor.dismiss_popups(m_scene_tree);
             restore_floating_box();
@@ -211,6 +217,9 @@ namespace frost {
         m_floating = floating;
         reset_placement_state();
         apply_tiled((!m_fullscreen && (!m_floating || m_maximized)) ? tiled_edges : 0);
+        if (is_floating()) {
+            clear_layout_clip();
+        }
         if (is_mapped()) {
             m_compositor.dismiss_popups(m_scene_tree);
             restore_floating_box();
@@ -228,6 +237,7 @@ namespace frost {
         m_floating = floating;
         if (floating) {
             m_placed = true;
+            clear_layout_clip();
             apply_tiled(0);
             set_position(box.x, box.y);
         } else {
@@ -246,7 +256,7 @@ namespace frost {
         m_floating_override = true;
         if (floating && m_floating_box.width <= 0 && m_floating_box.height <= 0 && is_mapped() && m_workspace) {
             const wlr_box& usable = m_workspace->output().usable_area();
-            const wlr_box cur = geometry_box();
+            const wlr_box cur = visible_box();
             const bool keep_size = !m_maximized && !m_workspace->is_solitary() && cur.width > 0 && cur.height > 0;
             const int w = keep_size ? std::min(cur.width, usable.width) : std::max(1, (usable.width * 3) / 4);
             const int h = keep_size ? std::min(cur.height, usable.height) : std::max(1, (usable.height * 3) / 4);
@@ -307,6 +317,9 @@ namespace frost {
             reparent_to_workspace();
             apply_fullscreen(false);
         }
+        if (is_floating()) {
+            clear_layout_clip();
+        }
 
         if (is_mapped()) {
             if (output_changed && old_ws) {
@@ -341,6 +354,7 @@ namespace frost {
         clear_pending_move();
         m_animation.snap();
         if (had_pending_move && !was_opening) {
+            update_clip();
             update_borders();
         }
     }
@@ -363,6 +377,7 @@ namespace frost {
 
         m_animation.apply_position();
         if (had_pending_move) {
+            update_clip();
             update_borders();
         }
     }
@@ -374,13 +389,25 @@ namespace frost {
         if (!m_resizing) {
             m_resize_edges = WLR_EDGE_NONE;
         }
+        if (!is_floating()) {
+            m_assigned_width = std::max(1, box.width);
+            m_assigned_height = std::max(1, box.height);
+        } else {
+            m_assigned_width = 0;
+            m_assigned_height = 0;
+        }
         m_animation.set_target(box.x, box.y);
         if (configure_geometry(box)) {
             return;
         }
         clear_pending_move();
         m_animation.apply_position();
-        update_borders();
+        if (m_animation.is_opening()) {
+            m_animation.apply_open_transform();
+        } else {
+            update_clip();
+            update_borders();
+        }
     }
 
     void Window::set_activated(bool activated) noexcept {
@@ -485,7 +512,7 @@ namespace frost {
             return;
         }
 
-        const wlr_box box = geometry_box();
+        const wlr_box box = visible_box();
         m_border_width = box.width;
         m_border_height = box.height;
 
@@ -503,6 +530,59 @@ namespace frost {
                         color, static_cast<float>(p), m_slide_clip ? &*m_slide_clip : nullptr);
     }
 
+    std::optional<wlr_box> Window::layout_clip() const noexcept {
+        if (is_floating() || m_assigned_width <= 0 || m_assigned_height <= 0 || is_pending_move()) {
+            return std::nullopt;
+        }
+        return wlr_box{.x = 0, .y = 0, .width = m_assigned_width, .height = m_assigned_height};
+    }
+
+    void Window::clear_layout_clip() noexcept {
+        if (m_assigned_width == 0 && m_assigned_height == 0) {
+            return;
+        }
+        m_assigned_width = 0;
+        m_assigned_height = 0;
+        update_clip();
+    }
+
+    void Window::update_clip(bool force) noexcept {
+        wlr_scene_node* target = clip_target();
+        if (!target) {
+            return;
+        }
+
+        std::optional<wlr_box> clip = layout_clip();
+        if (m_slide_clip) {
+            if (clip) {
+                wlr_box combined{};
+                if (!wlr_box_intersection(&combined, &*clip, &*m_slide_clip)) {
+                    return;
+                }
+                clip = combined;
+            } else {
+                clip = m_slide_clip;
+            }
+        }
+
+        if (!clip) {
+            wlr_scene_subsurface_tree_set_clip(target, nullptr);
+            return;
+        }
+
+        const auto [gx, gy] = geometry_offset();
+        const wlr_box surf_clip{
+            .x = clip->x + gx,
+            .y = clip->y + gy,
+            .width = clip->width,
+            .height = clip->height,
+        };
+        if (force) {
+            wlr_scene_subsurface_tree_set_clip(target, nullptr);
+        }
+        wlr_scene_subsurface_tree_set_clip(target, &surf_clip);
+    }
+
     void Window::set_slide_clip(const wlr_box& output_box, int ws_offset_x) noexcept {
         if (!is_mapped() || !m_scene_tree || output_box.width <= 0 || output_box.height <= 0) {
             return;
@@ -518,16 +598,23 @@ namespace frost {
             .height = output_box.height,
         };
 
-        const wlr_box geo = geometry_box();
-        const auto [gx, gy] = geometry_offset();
-        const auto* s = surface();
-        const int surf_w = (s && s->current.width > 0) ? s->current.width : geo.width;
-        const int surf_h = (s && s->current.height > 0) ? s->current.height : geo.height;
+        const wlr_box geo = visible_box();
+        const auto lclip = layout_clip();
         const int bw = has_visible_borders() ? m_compositor.config().layout().border.width : 0;
-        const int min_x = std::min(-bw, -gx);
-        const int min_y = std::min(-bw, -gy);
-        const int max_x = std::max(geo.width + bw, surf_w - gx);
-        const int max_y = std::max(geo.height + bw, surf_h - gy);
+        int min_x = -bw;
+        int min_y = -bw;
+        int max_x = geo.width + bw;
+        int max_y = geo.height + bw;
+        if (!lclip) {
+            const auto [gx, gy] = geometry_offset();
+            const auto* s = surface();
+            const int surf_w = (s && s->current.width > 0) ? s->current.width : geo.width;
+            const int surf_h = (s && s->current.height > 0) ? s->current.height : geo.height;
+            min_x = std::min(min_x, -gx);
+            min_y = std::min(min_y, -gy);
+            max_x = std::max(max_x, surf_w - gx);
+            max_y = std::max(max_y, surf_h - gy);
+        }
         const wlr_box outer{
             .x = min_x,
             .y = min_y,
@@ -536,7 +623,8 @@ namespace frost {
         };
 
         wlr_box visible{};
-        if (!wlr_box_intersection(&visible, &outer, &local_clip)) {
+        if ((lclip && !wlr_box_intersection(&visible, &*lclip, &local_clip)) ||
+            !wlr_box_intersection(&visible, &outer, &local_clip)) {
             m_slide_clip = local_clip;
             m_slide_hidden = true;
             wlr_scene_node_set_enabled(&m_scene_tree->node, false);
@@ -548,15 +636,7 @@ namespace frost {
             m_slide_hidden = false;
             wlr_scene_node_set_enabled(&m_scene_tree->node, true);
         }
-        if (wlr_scene_node* target = clip_target()) {
-            const wlr_box surf_clip{
-                .x = local_clip.x + gx,
-                .y = local_clip.y + gy,
-                .width = local_clip.width,
-                .height = local_clip.height,
-            };
-            wlr_scene_subsurface_tree_set_clip(target, &surf_clip);
-        }
+        update_clip();
         update_borders();
     }
 
@@ -565,9 +645,7 @@ namespace frost {
             return;
         }
         m_slide_clip.reset();
-        if (wlr_scene_node* target = clip_target()) {
-            wlr_scene_subsurface_tree_set_clip(target, nullptr);
-        }
+        update_clip();
         if (m_slide_hidden) {
             m_slide_hidden = false;
             if (m_scene_tree) {
@@ -588,6 +666,19 @@ namespace frost {
             .width = pref_w > 0 ? pref_w : surf_w,
             .height = pref_h > 0 ? pref_h : surf_h,
         };
+    }
+
+    wlr_box Window::visible_box() const noexcept {
+        wlr_box box = geometry_box();
+        if (const auto clip = layout_clip()) {
+            if (box.width > 0) {
+                box.width = std::min(box.width, clip->width);
+            }
+            if (box.height > 0) {
+                box.height = std::min(box.height, clip->height);
+            }
+        }
+        return box;
     }
 
     void Window::center(const wlr_box& area) noexcept {

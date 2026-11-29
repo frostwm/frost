@@ -258,6 +258,7 @@ namespace frost::window {
             serial_ge(m_toplevel->base->current.configure_serial, m_pending_move_serial)) {
             m_pending_move_serial = 0;
             m_animation.apply_position();
+            update_clip();
             update_borders();
         }
 

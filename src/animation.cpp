@@ -299,7 +299,7 @@ namespace frost {
         if (!parent || !window.scene_tree()) {
             return nullptr;
         }
-        const wlr_box box = window.geometry_box();
+        const wlr_box box = window.visible_box();
         if (box.width <= 0 || box.height <= 0) {
             return nullptr;
         }
@@ -443,7 +443,7 @@ namespace frost {
         int render_x = x;
         int render_y = y;
         if (m_opening) {
-            const wlr_box box = m_window.geometry_box();
+            const wlr_box box = m_window.visible_box();
             const double scale = open_close_scale(m_open_spring.value());
             const int scaled_w = scaled_extent(box.width, scale);
             const int scaled_h = scaled_extent(box.height, scale);
@@ -571,9 +571,14 @@ namespace frost {
     }
 
     void WindowAnimation::apply_open_transform() noexcept {
-        const wlr_box box = m_window.geometry_box();
+        const wlr_box box = m_window.visible_box();
         if (m_opening && (box.width <= 0 || box.height <= 0)) {
             return;
+        }
+
+        const bool clipped = m_window.has_clip();
+        if (clipped) {
+            m_window.update_clip(true);
         }
 
         const double p = open_progress();
@@ -586,12 +591,16 @@ namespace frost {
             float opacity;
             int fallback_w;
             int fallback_h;
+            bool clipped;
+            bool opening;
         } data{
             .main_surface = m_window.surface(),
             .scale = scale,
             .opacity = opacity,
             .fallback_w = m_window.m_committed_width > 0 ? m_window.m_committed_width : box.width,
             .fallback_h = m_window.m_committed_height > 0 ? m_window.m_committed_height : box.height,
+            .clipped = clipped,
+            .opening = m_opening,
         };
 
         wlr_scene_node_for_each_buffer(
@@ -601,16 +610,9 @@ namespace frost {
                     return;
                 }
                 const auto* td = static_cast<const TransformData*>(user_data);
-                int orig_w = 0;
-                int orig_h = 0;
+                wlr_scene_surface* surf = wlr_scene_surface_try_from_buffer(buffer);
                 float base_alpha = 1.0f;
-                if (wlr_scene_surface* surf = wlr_scene_surface_try_from_buffer(buffer)) {
-                    orig_w = surf->surface->current.width > 0
-                                 ? surf->surface->current.width
-                                 : (surf->surface == td->main_surface ? td->fallback_w : 0);
-                    orig_h = surf->surface->current.height > 0
-                                 ? surf->surface->current.height
-                                 : (surf->surface == td->main_surface ? td->fallback_h : 0);
+                if (surf) {
                     if (const auto* sub = wlr_subsurface_try_from_wlr_surface(surf->surface);
                         sub && buffer->node.parent) {
                         wlr_scene_node_set_position(&buffer->node.parent->node,
@@ -620,6 +622,24 @@ namespace frost {
                     if (const auto* state = wlr_alpha_modifier_v1_get_surface_state(surf->surface)) {
                         base_alpha = static_cast<float>(state->multiplier);
                     }
+                }
+                if (td->clipped && !td->opening) {
+                    wlr_scene_buffer_set_opacity(buffer, base_alpha);
+                    return;
+                }
+
+                int orig_w = 0;
+                int orig_h = 0;
+                if (td->clipped && buffer->dst_width > 0 && buffer->dst_height > 0) {
+                    orig_w = buffer->dst_width;
+                    orig_h = buffer->dst_height;
+                } else if (surf) {
+                    orig_w = surf->surface->current.width > 0
+                                 ? surf->surface->current.width
+                                 : (surf->surface == td->main_surface ? td->fallback_w : 0);
+                    orig_h = surf->surface->current.height > 0
+                                 ? surf->surface->current.height
+                                 : (surf->surface == td->main_surface ? td->fallback_h : 0);
                 } else if (buffer->buffer) {
                     orig_w = buffer->buffer->width;
                     orig_h = buffer->buffer->height;
