@@ -228,8 +228,8 @@ namespace frost {
                     if (!f->found) {
                         if (const auto* scene_surf = wlr_scene_surface_try_from_buffer(buffer);
                             scene_surf && scene_surf->surface == f->target) {
-                            f->lx = bx;
-                            f->ly = by;
+                            f->lx = bx - buffer->node.x;
+                            f->ly = by - buffer->node.y;
                             f->found = true;
                         }
                     }
