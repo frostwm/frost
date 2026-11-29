@@ -140,6 +140,7 @@ namespace frost::window {
         }
         const int w = std::max(1, box.width);
         const int h = std::max(1, box.height);
+        const bool size_changed = (w != m_toplevel->scheduled.width || h != m_toplevel->scheduled.height);
         const wlr_box cur = geometry_box();
         const uint32_t serial = wlr_xdg_toplevel_set_size(m_toplevel, w, h);
         const bool shrinking =
@@ -147,7 +148,7 @@ namespace frost::window {
             (h < cur.height && h != m_toplevel->current.height && h >= m_toplevel->current.min_height);
         if (!m_animation.is_moving() && m_animation.can_animate() &&
             (m_animation.base_x() != box.x || m_animation.base_y() != box.y) && shrinking) {
-            if (m_pending_move_serial == 0) {
+            if (m_pending_move_serial == 0 || size_changed) {
                 m_pending_move_serial = serial;
             }
             return true;
