@@ -303,11 +303,7 @@ namespace frost {
                 m_compositor.on_output_enabled_changed(this);
                 return;
             }
-            if (is_enabled()) {
-                arrange_layers();
-            }
-            m_compositor.sync_session_lock();
-            m_compositor.update_output_manager_config();
+            m_compositor.on_output_state_changed(this);
         }
     }
 
@@ -323,6 +319,11 @@ namespace frost {
         wlr_box box{};
         wlr_output_layout_get_box(m_compositor.output_layout(), m_wlr_output, &box);
         return box;
+    }
+
+    bool Output::layout_box_changed() const noexcept {
+        const wlr_box box = layout_box();
+        return !wlr_box_equal(&m_layout_box, &box);
     }
 
     Output* Output::adjacent_output(Direction direction) const noexcept {
@@ -364,9 +365,7 @@ namespace frost {
 
     void Output::arrange_layers() {
         const wlr_box output_box = layout_box();
-        if (m_layout_box.width > 0 && m_layout_box.height > 0 &&
-            (m_layout_box.x != output_box.x || m_layout_box.y != output_box.y ||
-             m_layout_box.width != output_box.width || m_layout_box.height != output_box.height)) {
+        if (m_layout_box.width > 0 && m_layout_box.height > 0 && !wlr_box_equal(&m_layout_box, &output_box)) {
             const int dx = output_box.x - m_layout_box.x;
             const int dy = output_box.y - m_layout_box.y;
             for (const auto& ws : m_workspaces) {

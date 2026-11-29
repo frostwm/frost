@@ -144,9 +144,9 @@ namespace frost {
                 m_output_manager->on_enabled_changed(output);
             }
         }
-        void update_output_manager_config() {
+        void on_output_state_changed(Output* output) {
             if (m_output_manager) {
-                m_output_manager->update_protocol_config();
+                m_output_manager->on_state_changed(output);
             }
         }
         void on_animation_finished();

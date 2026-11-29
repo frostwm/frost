@@ -341,6 +341,21 @@ namespace frost::output {
         update_protocol_config();
     }
 
+    void Manager::on_state_changed(Output* output) {
+        if (!output) {
+            return;
+        }
+
+        for (const auto& out : m_outputs) {
+            if (out->is_enabled() && (out.get() == output || out->layout_box_changed())) {
+                out->arrange_layers();
+            }
+        }
+
+        m_compositor.sync_session_lock();
+        update_protocol_config();
+    }
+
     void Manager::on_power_set_mode(wlr_output_power_v1_set_mode_event* event) {
         Output* output = from_wlr(event->output);
         if (!output || output->is_config_disabled()) {

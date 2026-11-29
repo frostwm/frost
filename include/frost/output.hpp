@@ -44,6 +44,7 @@ namespace frost {
         bool apply_config(const OutputConfig* cfg, bool initial = false);
         [[nodiscard]] bool is_nested() const noexcept;
         [[nodiscard]] wlr_box layout_box() const noexcept;
+        [[nodiscard]] bool layout_box_changed() const noexcept;
         [[nodiscard]] Output* adjacent_output(Direction direction) const noexcept;
 
         [[nodiscard]] Workspace& active_workspace() const noexcept { return *m_active_workspace; }

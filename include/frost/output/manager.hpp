@@ -36,7 +36,7 @@ namespace frost {
             void apply_configs();
             void remove(Output* output);
             void on_enabled_changed(Output* output);
-            void update_protocol_config();
+            void on_state_changed(Output* output);
             void forget_window(Window* window) noexcept;
             void clear_listeners() noexcept { m_listeners.clear(); }
             void clear_outputs();
@@ -50,6 +50,7 @@ namespace frost {
             void arrange_and_sync(bool arrange_disabled_workspaces = false);
             void finish_changes(bool had_enabled, std::span<Output* const> newly_disabled,
                                 std::span<Output* const> newly_enabled);
+            void update_protocol_config();
 
             void on_new_output(wlr_output* output);
             void on_power_set_mode(wlr_output_power_v1_set_mode_event* event);
