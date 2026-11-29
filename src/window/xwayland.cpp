@@ -1,5 +1,6 @@
 #include "frost/window/xwayland.hpp"
 #include "frost/compositor.hpp"
+#include "frost/output.hpp"
 #include "frost/workspace.hpp"
 
 #include <algorithm>
@@ -186,25 +187,38 @@ namespace frost::window {
 
     void XWayland::on_map() {
         m_floating = wants_floating();
-        if (m_floating) {
-            if (const auto* hints = m_surface->size_hints;
-                hints && (hints->flags & (XCB_ICCCM_SIZE_HINT_US_POSITION | XCB_ICCCM_SIZE_HINT_P_POSITION))) {
-                m_placed = true;
-            }
-        }
+        m_placed = false;
         if (m_surface->fullscreen) {
             m_fullscreen = true;
             m_maximized = false;
-            m_placed = false;
             wlr_xwayland_surface_set_fullscreen(m_surface, true);
         } else if (m_surface->maximized_horz && m_surface->maximized_vert) {
             m_maximized = true;
-            m_placed = false;
         }
         wlr_xwayland_surface_set_maximized(m_surface, m_maximized, m_maximized);
 
         m_animation.set_target(m_surface->x, m_surface->y);
         snap_animation();
+
+        if (is_floating()) {
+            if (const auto* hints = m_surface->size_hints;
+                hints && (hints->flags & (XCB_ICCCM_SIZE_HINT_US_POSITION | XCB_ICCCM_SIZE_HINT_P_POSITION))) {
+                const Output* target = output();
+                if (!target || !target->is_enabled()) {
+                    if (const Output* enabled = m_compositor.focused_output()) {
+                        target = enabled;
+                    }
+                }
+                if (target) {
+                    const wlr_box& usable = target->usable_area();
+                    const wlr_box box = geometry_box();
+                    wlr_box intersection{};
+                    if (usable.width > 0 && usable.height > 0 && wlr_box_intersection(&intersection, &box, &usable)) {
+                        m_placed = true;
+                    }
+                }
+            }
+        }
 
         Window::on_map();
         m_hints_urgent = has_urgency_hint(m_surface);
