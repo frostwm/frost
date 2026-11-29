@@ -50,6 +50,8 @@ namespace frost::input {
             wlr_cursor_set_surface(m_wlr_cursor, surface, hotspot_x, hotspot_y);
         }
         void warp(double lx, double ly) noexcept { wlr_cursor_warp(m_wlr_cursor, nullptr, lx, ly); }
+        [[nodiscard]] bool is_inside_constraint(wlr_pointer_constraint_v1* constraint) const noexcept;
+        [[nodiscard]] bool confine_to_constraint(wlr_pointer_constraint_v1* constraint) noexcept;
 
         void update_focus();
         void cancel_grab(const Window* window = nullptr);

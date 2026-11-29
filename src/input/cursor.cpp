@@ -60,6 +60,23 @@ namespace frost::input {
             return found;
         }
 
+        [[nodiscard]] pixman_region32_t* constraint_region(wlr_pointer_constraint_v1* constraint) noexcept {
+            return pixman_region32_not_empty(&constraint->region) ||
+                           pixman_region32_not_empty(&constraint->current.region)
+                       ? &constraint->region
+                       : &constraint->surface->input_region;
+        }
+
+        [[nodiscard]] bool region_contains(pixman_region32_t* region, double sx, double sy) noexcept {
+            return pixman_region32_contains_point(region, static_cast<int>(std::floor(sx)),
+                                                  static_cast<int>(std::floor(sy)), nullptr) != 0;
+        }
+
+        [[nodiscard]] uint32_t now_msec() noexcept {
+            const auto now = std::chrono::steady_clock::now().time_since_epoch();
+            return static_cast<uint32_t>(std::chrono::duration_cast<std::chrono::milliseconds>(now).count());
+        }
+
     }
 
     Cursor::Cursor(Input& input)
@@ -318,6 +335,70 @@ namespace frost::input {
         }
     }
 
+    bool Cursor::is_inside_constraint(wlr_pointer_constraint_v1* constraint) const noexcept {
+        if (!constraint) {
+            return false;
+        }
+        int ox = 0;
+        int oy = 0;
+        if (!m_input.compositor().scene().surface_coords(constraint->surface, ox, oy)) {
+            return false;
+        }
+        return region_contains(constraint_region(constraint), m_wlr_cursor->x - ox, m_wlr_cursor->y - oy);
+    }
+
+    bool Cursor::confine_to_constraint(wlr_pointer_constraint_v1* constraint) noexcept {
+        if (!constraint || constraint->type != WLR_POINTER_CONSTRAINT_V1_CONFINED) {
+            return false;
+        }
+        int ox = 0;
+        int oy = 0;
+        if (!m_input.compositor().scene().surface_coords(constraint->surface, ox, oy)) {
+            return false;
+        }
+        pixman_region32_t* region = constraint_region(constraint);
+        const double sx = m_wlr_cursor->x - ox;
+        const double sy = m_wlr_cursor->y - oy;
+        if (region_contains(region, sx, sy)) {
+            return true;
+        }
+
+        double confined_x = 0.0;
+        double confined_y = 0.0;
+        if (!clamp_to_region(region, sx, sy, confined_x, confined_y)) {
+            return false;
+        }
+
+        double lx = ox + confined_x;
+        double ly = oy + confined_y;
+        if (!region_contains(region, lx - ox, ly - oy)) {
+            constexpr double neg_inf = -std::numeric_limits<double>::infinity();
+            const double prev_lx = std::nextafter(lx, neg_inf);
+            const double prev_ly = std::nextafter(ly, neg_inf);
+            if (region_contains(region, prev_lx - ox, ly - oy)) {
+                lx = prev_lx;
+            } else if (region_contains(region, lx - ox, prev_ly - oy)) {
+                ly = prev_ly;
+            } else if (region_contains(region, prev_lx - ox, prev_ly - oy)) {
+                lx = prev_lx;
+                ly = prev_ly;
+            }
+        }
+
+        const double prev_x = m_wlr_cursor->x;
+        const double prev_y = m_wlr_cursor->y;
+        warp(lx, ly);
+        const double final_sx = m_wlr_cursor->x - ox;
+        const double final_sy = m_wlr_cursor->y - oy;
+        if (!region_contains(region, final_sx, final_sy)) {
+            warp(prev_x, prev_y);
+            return false;
+        }
+        m_input.seat().notify_motion(now_msec(), final_sx, final_sy);
+        m_input.seat().notify_frame();
+        return true;
+    }
+
     bool Cursor::apply_constraint(double& dx, double& dy) const {
         auto* constraint = m_input.seat().active_constraint();
         if (!constraint) {
@@ -334,10 +415,7 @@ namespace frost::input {
         const double sx = m_wlr_cursor->x - ox;
         const double sy = m_wlr_cursor->y - oy;
 
-        pixman_region32_t* region =
-            pixman_region32_not_empty(&constraint->region) || pixman_region32_not_empty(&constraint->current.region)
-                ? &constraint->region
-                : &constraint->surface->input_region;
+        pixman_region32_t* region = constraint_region(constraint);
         double confined_x = 0.0;
         double confined_y = 0.0;
         if (!wlr_region_confine(region, sx, sy, sx + dx, sy + dy, &confined_x, &confined_y) &&
@@ -348,10 +426,7 @@ namespace frost::input {
         double next_dx = (ox + confined_x) - m_wlr_cursor->x;
         double next_dy = (oy + confined_y) - m_wlr_cursor->y;
         auto contains = [&](double test_dx, double test_dy) noexcept {
-            const double next_sx = (m_wlr_cursor->x + test_dx) - ox;
-            const double next_sy = (m_wlr_cursor->y + test_dy) - oy;
-            return pixman_region32_contains_point(region, static_cast<int>(std::floor(next_sx)),
-                                                  static_cast<int>(std::floor(next_sy)), nullptr) != 0;
+            return region_contains(region, (m_wlr_cursor->x + test_dx) - ox, (m_wlr_cursor->y + test_dy) - oy);
         };
         if (!contains(next_dx, next_dy)) {
             constexpr double neg_inf = -std::numeric_limits<double>::infinity();
@@ -669,10 +744,7 @@ namespace frost::input {
             return;
         }
 
-        const auto now = std::chrono::steady_clock::now().time_since_epoch();
-        const auto time_msec =
-            static_cast<uint32_t>(std::chrono::duration_cast<std::chrono::milliseconds>(now).count());
-        process_motion(time_msec);
+        process_motion(now_msec());
     }
 
 }

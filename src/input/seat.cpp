@@ -11,11 +11,12 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <utility>
 
 namespace frost::input {
 
     namespace {
-        void warp_to_hint(Input& input, const wlr_pointer_constraint_v1* constraint) {
+        void warp_to_hint(Input& input, const wlr_pointer_constraint_v1* constraint) noexcept {
             if (!constraint || constraint->type != WLR_POINTER_CONSTRAINT_V1_LOCKED ||
                 !constraint->current.cursor_hint.enabled ||
                 constraint->surface != constraint->seat->pointer_state.focused_surface) {
@@ -182,7 +183,7 @@ namespace frost::input {
 
     void Seat::notify_keyboard_enter(wlr_surface* surface) noexcept {
         if (!surface) {
-            set_active_constraint(nullptr);
+            clear_pointer_constraint();
             wlr_seat_keyboard_notify_clear_focus(m_wlr_seat);
             return;
         }
@@ -202,6 +203,13 @@ namespace frost::input {
             wlr_seat_keyboard_notify_enter(m_wlr_seat, surface, nullptr, 0, nullptr);
         }
         update_pointer_constraint();
+    }
+
+    void Seat::notify_motion(uint32_t time_msec, double sx, double sy) noexcept {
+        wlr_seat_pointer_notify_motion(m_wlr_seat, time_msec, sx, sy);
+        if (m_candidate_constraint && !m_active_constraint) {
+            try_activate_constraint();
+        }
     }
 
     void Seat::on_new_idle_inhibitor(wlr_idle_inhibitor_v1* inhibitor) {
@@ -229,34 +237,73 @@ namespace frost::input {
         wlr_surface* kb_surface = focused_surface();
         const bool same_root = surface && kb_surface &&
                                (wlr_surface_get_root_surface(surface) == wlr_surface_get_root_surface(kb_surface));
-        auto* constraint =
+        auto* candidate =
             same_root ? wlr_pointer_constraints_v1_constraint_for_surface(m_pointer_constraints, surface, m_wlr_seat)
                       : nullptr;
-        set_active_constraint(constraint);
+
+        if (candidate != m_candidate_constraint) {
+            m_constraint_listeners.clear();
+            m_candidate_constraint = candidate;
+            deactivate_constraint();
+            if (m_candidate_constraint) {
+                m_constraint_listeners.listen(&m_candidate_constraint->events.set_region, this,
+                                              &Seat::on_constraint_set_region);
+                m_constraint_listeners.listen(&m_candidate_constraint->events.destroy, this,
+                                              &Seat::on_destroy_constraint);
+            }
+        }
+
+        try_activate_constraint();
     }
 
-    void Seat::set_active_constraint(wlr_pointer_constraint_v1* constraint) {
-        if (m_active_constraint == constraint) {
+    void Seat::try_activate_constraint() noexcept {
+        if (!m_candidate_constraint || m_active_constraint == m_candidate_constraint) {
             return;
         }
-        m_constraint_listeners.clear();
-        if (m_active_constraint) {
-            warp_to_hint(m_input, m_active_constraint);
-            wlr_pointer_constraint_v1_send_deactivated(m_active_constraint);
-        }
-        m_active_constraint = constraint;
-        if (m_active_constraint) {
-            m_constraint_listeners.listen(&m_active_constraint->events.destroy, this, &Seat::on_destroy_constraint);
+
+        if (m_input.cursor().is_inside_constraint(m_candidate_constraint)) {
+            m_active_constraint = m_candidate_constraint;
             wlr_pointer_constraint_v1_send_activated(m_active_constraint);
         }
     }
 
-    void Seat::on_destroy_constraint() {
-        auto* constraint = m_active_constraint;
-        m_active_constraint = nullptr;
+    void Seat::deactivate_constraint() noexcept {
+        if (!m_active_constraint) {
+            return;
+        }
+        auto* prev = std::exchange(m_active_constraint, nullptr);
+        warp_to_hint(m_input, prev);
+        wlr_pointer_constraint_v1_send_deactivated(prev);
+    }
+
+    void Seat::clear_pointer_constraint() noexcept {
         m_constraint_listeners.clear();
-        warp_to_hint(m_input, constraint);
-        m_input.cursor().update_focus();
+        m_candidate_constraint = nullptr;
+        deactivate_constraint();
+    }
+
+    void Seat::on_constraint_set_region() noexcept {
+        if (!m_candidate_constraint) {
+            return;
+        }
+        if (m_active_constraint == m_candidate_constraint) {
+            if (m_active_constraint->type == WLR_POINTER_CONSTRAINT_V1_CONFINED &&
+                !m_input.cursor().confine_to_constraint(m_active_constraint)) {
+                deactivate_constraint();
+            }
+            return;
+        }
+        try_activate_constraint();
+    }
+
+    void Seat::on_destroy_constraint() {
+        auto* active = std::exchange(m_active_constraint, nullptr);
+        m_candidate_constraint = nullptr;
+        m_constraint_listeners.clear();
+        if (active) {
+            warp_to_hint(m_input, active);
+            m_input.cursor().update_focus();
+        }
     }
 
 }

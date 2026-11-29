@@ -50,9 +50,7 @@ namespace frost::input {
             wlr_seat_keyboard_notify_modifiers(m_wlr_seat, modifiers);
         }
         void notify_keyboard_enter(wlr_surface* surface) noexcept;
-        void notify_motion(uint32_t time_msec, double sx, double sy) noexcept {
-            wlr_seat_pointer_notify_motion(m_wlr_seat, time_msec, sx, sy);
-        }
+        void notify_motion(uint32_t time_msec, double sx, double sy) noexcept;
         void notify_button(uint32_t time_msec, uint32_t button, wl_pointer_button_state state) noexcept {
             notify_activity();
             wlr_seat_pointer_notify_button(m_wlr_seat, time_msec, button, state);
@@ -85,13 +83,17 @@ namespace frost::input {
         void on_destroy_drag();
         void on_new_idle_inhibitor(wlr_idle_inhibitor_v1* inhibitor);
         void update_pointer_constraint();
-        void set_active_constraint(wlr_pointer_constraint_v1* constraint);
+        void try_activate_constraint() noexcept;
+        void deactivate_constraint() noexcept;
+        void clear_pointer_constraint() noexcept;
+        void on_constraint_set_region() noexcept;
         void on_destroy_constraint();
 
         Input& m_input;
         wlr_seat* m_wlr_seat = nullptr;
         wlr_idle_notifier_v1* m_idle_notifier = nullptr;
         wlr_pointer_constraints_v1* m_pointer_constraints = nullptr;
+        wlr_pointer_constraint_v1* m_candidate_constraint = nullptr;
         wlr_pointer_constraint_v1* m_active_constraint = nullptr;
         std::vector<std::unique_ptr<IdleInhibitor>> m_idle_inhibitors;
         ListenerGroup m_listeners;
