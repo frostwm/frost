@@ -57,6 +57,7 @@ jobs:
             libxkbcommon \
             libinput \
             libcanberra \
+            nlohmann-json \
             clang \
             python
 
@@ -95,7 +96,8 @@ jobs:
             wayland \
             libxkbcommon \
             libinput \
-            libcanberra
+            libcanberra \
+            nlohmann-json
 
       - name: Configure Git safe directory
         run: git config --global --add safe.directory '*'
@@ -130,7 +132,8 @@ jobs:
             wayland \
             libxkbcommon \
             libinput \
-            libcanberra
+            libcanberra \
+            nlohmann-json
 
       - name: Configure Git safe directory
         run: git config --global --add safe.directory '*'
