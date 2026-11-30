@@ -1,0 +1,25 @@
+_frostctl() {
+    local cur i word has_cmd=0
+    cur="${COMP_WORDS[COMP_CWORD]}"
+
+    for ((i = 1; i < COMP_CWORD; i++)); do
+        word="${COMP_WORDS[i]}"
+        case "${word}" in
+            outputs|version)
+                has_cmd=1
+                break
+                ;;
+        esac
+    done
+
+    if [[ "${cur}" == -* ]]; then
+        COMPREPLY=($(compgen -W "-j --json -h --help" -- "${cur}"))
+        return 0
+    fi
+
+    if [[ ${has_cmd} -eq 0 ]]; then
+        COMPREPLY=($(compgen -W "outputs version" -- "${cur}"))
+    fi
+}
+
+complete -F _frostctl frostctl

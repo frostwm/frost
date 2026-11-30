@@ -1,0 +1,7 @@
+#compdef frost
+
+_arguments -s -S \
+    '(-c --config)'{-c,--config}'[Path to configuration file]:file:_files' \
+    '(-d --debug)'{-d,--debug}'[Enable debug logging]' \
+    '(-v -V --version)'{-v,-V,--version}'[Show version and exit]' \
+    '(-h --help)'{-h,--help}'[Show help message and exit]'

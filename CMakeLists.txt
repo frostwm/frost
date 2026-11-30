@@ -90,3 +90,9 @@ include(GNUInstallDirs)
 install(TARGETS frost frostctl RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
 install(FILES resources/frost.desktop DESTINATION ${CMAKE_INSTALL_DATADIR}/wayland-sessions)
 install(FILES resources/frost-portals.conf DESTINATION ${CMAKE_INSTALL_DATADIR}/xdg-desktop-portal)
+install(FILES resources/completions/bash/frost resources/completions/bash/frostctl
+        DESTINATION ${CMAKE_INSTALL_DATADIR}/bash-completion/completions)
+install(FILES resources/completions/fish/frost.fish resources/completions/fish/frostctl.fish
+        DESTINATION ${CMAKE_INSTALL_DATADIR}/fish/vendor_completions.d)
+install(FILES resources/completions/zsh/_frost resources/completions/zsh/_frostctl
+        DESTINATION ${CMAKE_INSTALL_DATADIR}/zsh/site-functions)

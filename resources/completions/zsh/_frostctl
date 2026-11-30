@@ -1,0 +1,19 @@
+#compdef frostctl
+
+local -a _frostctl_commands
+_frostctl_commands=(
+    'outputs:List outputs'
+    'version:Show compositor version'
+)
+
+_arguments -C \
+    '(-j --json)'{-j,--json}'[Output JSON]' \
+    '(-h --help)'{-h,--help}'[Show help message and exit]' \
+    '1:command:->cmd' \
+    && return 0
+
+case "$state" in
+    cmd)
+        _describe -t commands 'frostctl commands' _frostctl_commands
+        ;;
+esac
