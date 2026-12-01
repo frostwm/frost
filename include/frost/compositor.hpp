@@ -1,5 +1,6 @@
 #pragma once
 
+#include "frost/animation.hpp"
 #include "frost/config.hpp"
 #include "frost/listener.hpp"
 #include "frost/lock.hpp"
@@ -18,6 +19,10 @@ namespace frost {
 
     namespace ipc {
         class Server;
+    }
+
+    namespace ui {
+        class ExitDialog;
     }
 
     class Output;
@@ -78,7 +83,17 @@ namespace frost {
         }
         [[nodiscard]] Layer* exclusive_layer() const noexcept;
         [[nodiscard]] bool is_session_locked() const noexcept { return m_lock && m_lock->is_locked(); }
-        [[nodiscard]] bool is_locked() const noexcept { return is_session_locked() || exclusive_layer() != nullptr; }
+        [[nodiscard]] bool is_exit_dialog_open() const noexcept;
+        [[nodiscard]] bool is_exit_dialog_visible() const noexcept;
+        [[nodiscard]] bool is_locked() const noexcept {
+            return is_session_locked() || is_exit_dialog_open() || exclusive_layer() != nullptr;
+        }
+        bool show_exit_dialog();
+        void hide_exit_dialog(bool immediate = false);
+        void cancel_exit_dialog();
+        void handle_exit_dialog_key(uint32_t modifiers, std::span<const xkb_keysym_t> syms);
+        bool sync_exit_dialog();
+        bool step_exit_dialog(TimePoint now) noexcept;
         [[nodiscard]] Output* output_from_lock_surface(wlr_surface* surface) const noexcept {
             return m_lock ? m_lock->output_from_surface(surface) : nullptr;
         }
@@ -160,6 +175,7 @@ namespace frost {
         void on_workspace_commit(wlr_ext_workspace_v1_commit_event* event);
         void execute_action(const Action& action);
         void spawn(const action::Spawn& action);
+        bool try_switch_vt(xkb_keysym_t sym);
 
         wl_display* m_display = nullptr;
         wlr_backend* m_backend = nullptr;
@@ -177,6 +193,7 @@ namespace frost {
         std::unique_ptr<Scene> m_scene;
         std::unique_ptr<Input> m_input;
         std::unique_ptr<Lock> m_lock;
+        std::unique_ptr<ui::ExitDialog> m_exit_dialog;
         std::unique_ptr<Bell> m_bell;
         std::unique_ptr<ipc::Server> m_ipc;
 

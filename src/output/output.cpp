@@ -139,6 +139,10 @@ namespace frost {
             m_compositor.update_cursor_focus();
         }
 
+        if (m_compositor.step_exit_dialog(now)) {
+            wlr_output_schedule_frame(m_wlr_output);
+        }
+
         if (wlr_scene_output_needs_frame(m_scene_output)) {
             wlr_output_state state;
             wlr_output_state_init(&state);

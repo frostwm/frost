@@ -1,6 +1,7 @@
 #include "frost/config.hpp"
 #include "frost/log.hpp"
 
+#include <kdl/kdl.h>
 #include <kdlpp.h>
 
 #include <algorithm>
@@ -12,8 +13,10 @@
 #include <filesystem>
 #include <fstream>
 #include <limits>
+#include <memory>
 #include <optional>
 #include <ranges>
+#include <stdexcept>
 #include <string>
 #include <string_view>
 #include <sys/inotify.h>
@@ -30,6 +33,30 @@ namespace frost {
 #embed "../resources/default-config.kdl"
         };
         constexpr std::string_view default_config_kdl{default_config_raw, sizeof(default_config_raw)};
+
+        struct KdlParserDeleter {
+            void operator()(kdl_parser* parser) const noexcept {
+                if (parser) {
+                    kdl_destroy_parser(parser);
+                }
+            }
+        };
+
+        kdl::Document parse_kdl_document(std::string_view content) {
+            auto try_parse = [content](kdl_parse_option opts) {
+                const kdl_str text{.data = content.data(), .len = content.size()};
+                const std::unique_ptr<kdl_parser, KdlParserDeleter> parser(kdl_create_string_parser(text, opts));
+                if (!parser) {
+                    throw std::runtime_error("failed to initialize KDL parser");
+                }
+                return kdl::Document::read_from(parser.get());
+            };
+            try {
+                return try_parse(KDL_READ_VERSION_2);
+            } catch (const kdl::ParseError&) {
+                return try_parse(KDL_READ_VERSION_1);
+            }
+        }
 
         std::string_view u8_view(std::u8string_view u8) noexcept {
             return {reinterpret_cast<const char*>(u8.data()), u8.size()};
@@ -208,7 +235,25 @@ namespace frost {
             std::string_view action_name = node_name(action_node);
 
             if (iequals(action_name, "quit")) {
-                return action::Quit{};
+                bool skip_confirmation = false;
+                for (const auto& arg : action_node.args()) {
+                    if (arg.type() != kdl::Type::String) {
+                        log_error("quit argument must be a string flag");
+                        return std::nullopt;
+                    }
+                    const std::string_view flag = u8_view(arg.as<std::u8string_view>());
+                    if (iequals(flag, "skip-confirmation")) {
+                        skip_confirmation = true;
+                    } else {
+                        log_error("unknown flag '{}' on quit action", flag);
+                        return std::nullopt;
+                    }
+                }
+                if (!action_node.properties().empty()) {
+                    log_error("quit does not accept properties (use 'quit skip-confirmation')");
+                    return std::nullopt;
+                }
+                return action::Quit{.skip_confirmation = skip_confirmation};
             }
             if (iequals(action_name, "close-window")) {
                 return action::CloseWindow{};
@@ -912,11 +957,9 @@ namespace frost {
     }
 
     bool Config::load_from_string(std::string_view content, const char* source_name) {
-        std::u8string_view u8view(reinterpret_cast<const char8_t*>(content.data()), content.size());
-
         kdl::Document doc;
         try {
-            doc = kdl::parse(u8view);
+            doc = parse_kdl_document(content);
         } catch (const kdl::ParseError& e) {
             log_error("kdl parse error in '{}': {}", source_name, e.what());
             return false;

@@ -6,6 +6,7 @@
 #include "frost/log.hpp"
 #include "frost/output.hpp"
 #include "frost/popup.hpp"
+#include "frost/ui/dialog.hpp"
 #include "frost/util.hpp"
 #include "frost/window.hpp"
 #include "frost/window/xdg.hpp"
@@ -77,6 +78,7 @@ namespace frost {
     Compositor::Compositor() = default;
 
     Compositor::~Compositor() {
+        m_exit_dialog.reset();
         cancel_animations();
         if (m_input) {
             m_input->cursor().clear_grab();
@@ -288,6 +290,7 @@ namespace frost {
         m_listeners.listen(&xdg_activation->events.request_activate, this, &Compositor::on_request_activate);
 
         m_lock = std::make_unique<Lock>(*this);
+        m_exit_dialog = std::make_unique<ui::ExitDialog>(*this);
 
         auto* xdg_decoration_mgr = wlr_xdg_decoration_manager_v1_create(m_display);
         m_listeners.listen(&xdg_decoration_mgr->events.new_toplevel_decoration, [](void* data) {
@@ -389,10 +392,22 @@ namespace frost {
         wl_display_terminate(m_display);
     }
 
-    KeybindResult Compositor::handle_keybinding(uint32_t modifiers, xkb_keysym_t sym, bool is_repeat) {
+    bool Compositor::try_switch_vt(xkb_keysym_t sym) {
         if (m_session && sym >= XKB_KEY_XF86Switch_VT_1 && sym <= XKB_KEY_XF86Switch_VT_12) {
+            hide_exit_dialog(true);
             wlr_session_change_vt(m_session, sym - XKB_KEY_XF86Switch_VT_1 + 1);
+            return true;
+        }
+        return false;
+    }
+
+    KeybindResult Compositor::handle_keybinding(uint32_t modifiers, xkb_keysym_t sym, bool is_repeat) {
+        if (try_switch_vt(sym)) {
             return {.handled = true, .repeat = false};
+        }
+
+        if (is_exit_dialog_open()) {
+            return {};
         }
 
         const bool locked = is_locked();
@@ -424,7 +439,9 @@ namespace frost {
                 }
 
                 if constexpr (std::is_same_v<T, action::Quit>) {
-                    quit();
+                    if (act.skip_confirmation || !show_exit_dialog()) {
+                        quit();
+                    }
                 } else if constexpr (std::is_same_v<T, action::CloseWindow>) {
                     if (Window* win = focused_window()) {
                         win->close();
@@ -672,6 +689,73 @@ namespace frost {
             out->animation().cancel();
             out->active_workspace().snap_animations();
         }
+        if (m_exit_dialog) {
+            m_exit_dialog->snap();
+        }
+    }
+
+    bool Compositor::is_exit_dialog_open() const noexcept {
+        return m_exit_dialog && m_exit_dialog->is_open();
+    }
+
+    bool Compositor::is_exit_dialog_visible() const noexcept {
+        return m_exit_dialog && m_exit_dialog->is_visible();
+    }
+
+    bool Compositor::show_exit_dialog() {
+        if (is_exit_dialog_open()) {
+            return true;
+        }
+        if (!m_exit_dialog || !m_exit_dialog->show()) {
+            return false;
+        }
+        cancel_workspace_swipe();
+        if (m_input) {
+            m_input->cursor().cancel_grab();
+            m_input->cursor().clear_button_grab();
+            m_input->seat().cancel_drag();
+        }
+        dismiss_popups();
+        refocus();
+        return true;
+    }
+
+    void Compositor::hide_exit_dialog(bool immediate) {
+        const bool was_open = is_exit_dialog_open();
+        if (m_exit_dialog && m_exit_dialog->hide(immediate) && was_open) {
+            refocus();
+        }
+    }
+
+    void Compositor::cancel_exit_dialog() {
+        if (m_exit_dialog) {
+            m_exit_dialog->hide(true);
+        }
+    }
+
+    void Compositor::handle_exit_dialog_key(uint32_t modifiers, std::span<const xkb_keysym_t> syms) {
+        for (const xkb_keysym_t sym : syms) {
+            if (try_switch_vt(sym)) {
+                return;
+            }
+        }
+
+        if ((modifiers & key_modifier_mask) == 0 &&
+            (std::ranges::contains(syms, XKB_KEY_Return) || std::ranges::contains(syms, XKB_KEY_KP_Enter))) {
+            log_info("quitting after confirming exit dialog");
+            quit();
+            return;
+        }
+
+        hide_exit_dialog();
+    }
+
+    bool Compositor::sync_exit_dialog() {
+        return m_exit_dialog && m_exit_dialog->sync();
+    }
+
+    bool Compositor::step_exit_dialog(TimePoint now) noexcept {
+        return m_exit_dialog && m_exit_dialog->step(now);
     }
 
     void Compositor::on_animation_finished() {
@@ -872,7 +956,7 @@ namespace frost {
     }
 
     bool Compositor::allows_tearing(const Output* output) const noexcept {
-        if (!output || is_locked()) {
+        if (!output || is_locked() || is_exit_dialog_visible()) {
             return false;
         }
 
@@ -893,6 +977,18 @@ namespace frost {
     }
 
     void Compositor::refocus() {
+        if (is_exit_dialog_open()) {
+            if (!is_session_locked()) {
+                restack_windows();
+            } else {
+                m_input->seat().update_idle_inhibit();
+            }
+            focus_surface(nullptr);
+            m_input->seat().clear_pointer_focus();
+            m_input->cursor().set_xcursor("default");
+            return;
+        }
+
         if (is_session_locked()) {
             focus_surface(m_lock->target_surface());
             m_input->cursor().update_focus();
@@ -1074,7 +1170,7 @@ namespace frost {
     }
 
     void Compositor::focus_layer(Layer* layer) {
-        if (!layer || !layer->is_mapped() || is_session_locked()) {
+        if (!layer || !layer->is_mapped() || is_session_locked() || is_exit_dialog_open()) {
             return;
         }
         if (layer->output()) {

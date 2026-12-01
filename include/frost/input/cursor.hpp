@@ -8,6 +8,7 @@
 #include <optional>
 #include <string>
 #include <unordered_map>
+#include <vector>
 
 namespace frost {
     class Input;
@@ -105,6 +106,9 @@ namespace frost::input {
         wlr_pointer_gestures_v1* m_pointer_gestures = nullptr;
         wlr_relative_pointer_manager_v1* m_relative_pointer_mgr = nullptr;
         bool m_swiping_workspace = false;
+        bool m_suppress_swipe = false;
+        bool m_suppress_pinch = false;
+        std::vector<uint32_t> m_consumed_buttons;
         std::unordered_map<const wlr_input_device*, Point> m_last_abs_pos;
         ListenerGroup m_listeners;
     };

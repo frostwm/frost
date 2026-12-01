@@ -122,7 +122,9 @@ namespace frost {
     };
 
     namespace action {
-        struct Quit {};
+        struct Quit {
+            bool skip_confirmation = false;
+        };
         struct CloseWindow {};
         struct CycleWindow {};
         struct MaximizeWindow {};

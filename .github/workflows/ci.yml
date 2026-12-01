@@ -57,6 +57,7 @@ jobs:
             libxkbcommon \
             libinput \
             libcanberra \
+            pango \
             nlohmann-json \
             clang \
             python
@@ -97,6 +98,7 @@ jobs:
             libxkbcommon \
             libinput \
             libcanberra \
+            pango \
             nlohmann-json
 
       - name: Configure Git safe directory
@@ -133,6 +135,7 @@ jobs:
             libxkbcommon \
             libinput \
             libcanberra \
+            pango \
             nlohmann-json
 
       - name: Configure Git safe directory

@@ -5,6 +5,7 @@
 #include "frost/log.hpp"
 
 #include <algorithm>
+#include <span>
 
 namespace frost::input {
 
@@ -189,24 +190,32 @@ namespace frost::input {
                 return false;
             };
 
-            handled = try_syms(syms, nsyms);
-            if (!handled && m_wlr_keyboard->keymap && m_wlr_keyboard->xkb_state) {
-                auto try_layout = [&](xkb_layout_index_t layout) {
-                    const xkb_keysym_t* raw_syms = nullptr;
-                    const int n_raw =
-                        xkb_keymap_key_get_syms_by_level(m_wlr_keyboard->keymap, keycode, layout, 0, &raw_syms);
-                    return try_syms(raw_syms, n_raw);
-                };
+            if (m_input.compositor().is_exit_dialog_open()) {
+                const std::span<const xkb_keysym_t> sym_span(syms, static_cast<size_t>(std::max(0, nsyms)));
+                m_input.compositor().handle_exit_dialog_key(modifiers, sym_span);
+                handled = true;
+            } else {
+                handled = try_syms(syms, nsyms);
+                if (!handled && m_wlr_keyboard->keymap && m_wlr_keyboard->xkb_state) {
+                    auto try_layout = [&](xkb_layout_index_t layout) {
+                        const xkb_keysym_t* raw_syms = nullptr;
+                        const int n_raw =
+                            xkb_keymap_key_get_syms_by_level(m_wlr_keyboard->keymap, keycode, layout, 0, &raw_syms);
+                        return try_syms(raw_syms, n_raw);
+                    };
 
-                const xkb_layout_index_t active_layout = xkb_state_key_get_layout(m_wlr_keyboard->xkb_state, keycode);
-                if (xkb_state_key_get_level(m_wlr_keyboard->xkb_state, keycode, active_layout) != 0) {
-                    handled = try_layout(active_layout);
-                }
+                    const xkb_layout_index_t active_layout =
+                        xkb_state_key_get_layout(m_wlr_keyboard->xkb_state, keycode);
+                    if (xkb_state_key_get_level(m_wlr_keyboard->xkb_state, keycode, active_layout) != 0) {
+                        handled = try_layout(active_layout);
+                    }
 
-                const xkb_layout_index_t num_layouts = xkb_keymap_num_layouts_for_key(m_wlr_keyboard->keymap, keycode);
-                for (xkb_layout_index_t l = 0; !handled && l < num_layouts; ++l) {
-                    if (l != active_layout) {
-                        handled = try_layout(l);
+                    const xkb_layout_index_t num_layouts =
+                        xkb_keymap_num_layouts_for_key(m_wlr_keyboard->keymap, keycode);
+                    for (xkb_layout_index_t l = 0; !handled && l < num_layouts; ++l) {
+                        if (l != active_layout) {
+                            handled = try_layout(l);
+                        }
                     }
                 }
             }

@@ -68,6 +68,7 @@ namespace frost {
         m_scene_lock_background = wlr_scene_tree_create(m_scene_lock);
         m_scene_lock_surfaces = wlr_scene_tree_create(m_scene_lock);
         wlr_scene_node_set_enabled(&m_scene_lock->node, false);
+        m_scene_ui = wlr_scene_tree_create(&m_scene->tree);
         m_scene_layout = wlr_scene_attach_output_layout(m_scene, output_layout);
 
         wlr_scene_set_gamma_control_manager_v1(m_scene, wlr_gamma_control_manager_v1_create(display));
@@ -136,7 +137,7 @@ namespace frost {
         }
 
         auto find_hit = [&](this auto const& self, wlr_scene_node* node) -> wlr_scene_node* {
-            if (!node->enabled || node == &m_scene_drag_icons->node) {
+            if (!node->enabled || node == &m_scene_drag_icons->node || node == &m_scene_ui->node) {
                 return nullptr;
             }
             if (node->type == WLR_SCENE_NODE_TREE) {

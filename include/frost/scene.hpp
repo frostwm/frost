@@ -52,6 +52,7 @@ namespace frost {
         [[nodiscard]] wlr_scene_tree* window_popups() const noexcept { return m_scene_window_popups; }
         [[nodiscard]] wlr_scene_tree* drag_icons() const noexcept { return m_scene_drag_icons; }
         [[nodiscard]] wlr_scene_tree* lock_surfaces() const noexcept { return m_scene_lock_surfaces; }
+        [[nodiscard]] wlr_scene_tree* ui() const noexcept { return m_scene_ui; }
         [[nodiscard]] wlr_scene_tree* layer_tree(zwlr_layer_shell_v1_layer layer) const noexcept;
 
         void set_session_lock_active(bool active);
@@ -80,6 +81,7 @@ namespace frost {
         wlr_scene_tree* m_scene_lock = nullptr;
         wlr_scene_tree* m_scene_lock_background = nullptr;
         wlr_scene_tree* m_scene_lock_surfaces = nullptr;
+        wlr_scene_tree* m_scene_ui = nullptr;
         wlr_scene_output_layout* m_scene_layout = nullptr;
     };
 

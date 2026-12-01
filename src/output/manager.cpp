@@ -240,6 +240,7 @@ namespace frost::output {
         }
 
         m_compositor.sync_session_lock();
+        static_cast<void>(m_compositor.sync_exit_dialog());
         m_compositor.refocus();
     }
 
@@ -353,6 +354,9 @@ namespace frost::output {
         }
 
         m_compositor.sync_session_lock();
+        if (m_compositor.sync_exit_dialog()) {
+            m_compositor.refocus();
+        }
         update_protocol_config();
     }
 

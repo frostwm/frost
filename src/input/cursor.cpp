@@ -100,18 +100,31 @@ namespace frost::input {
         m_listeners.listen(&m_wlr_cursor->events.pinch_begin, [this](void* d) {
             auto* ev = static_cast<wlr_pointer_pinch_begin_event*>(d);
             m_input.seat().notify_activity();
+            if (m_input.compositor().is_exit_dialog_open()) {
+                m_suppress_pinch = true;
+                m_input.compositor().hide_exit_dialog();
+                return;
+            }
+            m_suppress_pinch = false;
             wlr_pointer_gestures_v1_send_pinch_begin(m_pointer_gestures, m_input.seat().raw(), ev->time_msec,
                                                      ev->fingers);
         });
         m_listeners.listen(&m_wlr_cursor->events.pinch_update, [this](void* d) {
             auto* ev = static_cast<wlr_pointer_pinch_update_event*>(d);
             m_input.seat().notify_activity();
+            if (m_suppress_pinch) {
+                return;
+            }
             wlr_pointer_gestures_v1_send_pinch_update(m_pointer_gestures, m_input.seat().raw(), ev->time_msec, ev->dx,
                                                       ev->dy, ev->scale, ev->rotation);
         });
         m_listeners.listen(&m_wlr_cursor->events.pinch_end, [this](void* d) {
             auto* ev = static_cast<wlr_pointer_pinch_end_event*>(d);
             m_input.seat().notify_activity();
+            if (m_suppress_pinch) {
+                m_suppress_pinch = false;
+                return;
+            }
             wlr_pointer_gestures_v1_send_pinch_end(m_pointer_gestures, m_input.seat().raw(), ev->time_msec,
                                                    ev->cancelled);
         });
@@ -196,6 +209,9 @@ namespace frost::input {
             return false;
         }
         const Compositor& comp = m_input.compositor();
+        if (comp.is_exit_dialog_open()) {
+            return false;
+        }
         wlr_surface* root = root_popup_parent(surface);
         if (comp.is_session_locked()) {
             const Output* lock_out = comp.output_from_lock_surface(root);
@@ -524,6 +540,30 @@ namespace frost::input {
     }
 
     void Cursor::on_button(wlr_pointer_button_event* event) {
+        if (event->state == WL_POINTER_BUTTON_STATE_RELEASED && std::erase(m_consumed_buttons, event->button) > 0) {
+            m_input.seat().notify_activity();
+            return;
+        }
+
+        if (m_input.compositor().is_exit_dialog_open()) {
+            if (event->state == WL_POINTER_BUTTON_STATE_PRESSED) {
+                m_input.seat().notify_activity();
+                if (!std::ranges::contains(m_consumed_buttons, event->button)) {
+                    m_consumed_buttons.push_back(event->button);
+                }
+                m_input.compositor().hide_exit_dialog();
+            } else if (m_input.seat().pointer_button_count() > 0) {
+                m_input.seat().notify_button(event->time_msec, event->button, event->state);
+            } else {
+                m_input.seat().notify_activity();
+            }
+            return;
+        }
+
+        if (event->state == WL_POINTER_BUTTON_STATE_PRESSED) {
+            std::erase(m_consumed_buttons, event->button);
+        }
+
         if (m_grab) {
             m_input.seat().notify_activity();
             if (event->state == WL_POINTER_BUTTON_STATE_RELEASED && event->button == m_grab->button()) {
@@ -634,6 +674,11 @@ namespace frost::input {
     }
 
     void Cursor::on_axis(wlr_pointer_axis_event* event) {
+        if (m_input.compositor().is_exit_dialog_open()) {
+            m_input.seat().notify_activity();
+            m_input.compositor().hide_exit_dialog();
+            return;
+        }
         m_input.seat().notify_axis(event->time_msec, event->orientation, event->delta, event->delta_discrete,
                                    event->source, event->relative_direction);
     }
@@ -644,6 +689,12 @@ namespace frost::input {
 
     void Cursor::on_swipe_begin(wlr_pointer_swipe_begin_event* event) {
         m_input.seat().notify_activity();
+        if (m_input.compositor().is_exit_dialog_open()) {
+            m_suppress_swipe = true;
+            m_input.compositor().hide_exit_dialog();
+            return;
+        }
+        m_suppress_swipe = false;
         if (m_swiping_workspace) {
             return;
         }
@@ -662,6 +713,9 @@ namespace frost::input {
 
     void Cursor::on_swipe_update(wlr_pointer_swipe_update_event* event) {
         m_input.seat().notify_activity();
+        if (m_suppress_swipe) {
+            return;
+        }
         if (m_swiping_workspace) {
             m_input.compositor().update_workspace_swipe(event->dx);
             return;
@@ -672,6 +726,10 @@ namespace frost::input {
 
     void Cursor::on_swipe_end(wlr_pointer_swipe_end_event* event) {
         m_input.seat().notify_activity();
+        if (m_suppress_swipe) {
+            m_suppress_swipe = false;
+            return;
+        }
         if (m_swiping_workspace) {
             m_swiping_workspace = false;
             m_input.compositor().end_workspace_swipe();
@@ -690,6 +748,11 @@ namespace frost::input {
         }
 
         if (m_input.compositor().is_workspace_swiping()) {
+            return;
+        }
+
+        if (m_input.compositor().is_exit_dialog_open()) {
+            m_input.seat().clear_pointer_focus();
             return;
         }
 
