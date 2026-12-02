@@ -14,9 +14,9 @@
 namespace frost {
 
     Workspace::Workspace(uint32_t id, Output& output, Scene& scene, wlr_ext_workspace_group_handle_v1* group)
-        : m_id(id), m_output(output), m_tree(wlr_scene_tree_create(scene.windows())),
+        : m_id(id), m_output(output), m_tree(scene.windows()->create_tree()),
           m_layout(layout::create(output.compositor().config().layout().mode)) {
-        wlr_scene_node_set_enabled(&m_tree->node, false);
+        m_tree->set_enabled(false);
 
         const std::string name = std::to_string(id);
         const char* out_name = output.raw() ? output.raw()->name : nullptr;
@@ -34,7 +34,7 @@ namespace frost {
         snap_closing_animations();
         wlr_ext_workspace_handle_v1_destroy(m_handle);
         if (m_tree) {
-            wlr_scene_node_destroy(&m_tree->node);
+            m_tree->destroy();
         }
     }
 
@@ -44,15 +44,15 @@ namespace frost {
             return;
         }
         clear_slide_clips();
-        wlr_scene_node_set_position(&m_tree->node, 0, 0);
-        wlr_scene_node_set_enabled(&m_tree->node, true);
+        m_tree->set_position(0, 0);
+        m_tree->set_enabled(true);
         m_output.compositor().update_popup_positions();
     }
 
     void Workspace::deactivate() noexcept {
         clear_slide_clips();
-        wlr_scene_node_set_enabled(&m_tree->node, false);
-        wlr_scene_node_set_position(&m_tree->node, 0, 0);
+        m_tree->set_enabled(false);
+        m_tree->set_position(0, 0);
         prepare_slide();
     }
 
@@ -228,7 +228,7 @@ namespace frost {
         for (Window* w : m_focus_stack) {
             if (w->is_fullscreen()) {
                 if (w == top_fullscreen && in_fullscreen_layer) {
-                    wlr_scene_node_reparent(&w->scene_tree()->node, m_output.compositor().scene().fullscreen());
+                    w->scene_tree()->reparent(m_output.compositor().scene().fullscreen());
                 } else {
                     w->reparent_to_workspace();
                 }
@@ -236,24 +236,24 @@ namespace frost {
                 if (!should_show) {
                     w->clear_slide_clip();
                 }
-                wlr_scene_node_set_enabled(&w->scene_tree()->node, should_show && !w->is_slide_hidden());
+                w->scene_tree()->set_enabled(should_show && !w->is_slide_hidden());
             }
         }
 
-        wlr_scene_node* prev = nullptr;
+        scene::Node* prev = nullptr;
         wlr_xwayland_surface* prev_xsurf = nullptr;
-        auto place_node = [&](wlr_scene_node* node, bool advance_prev = true) {
+        auto place_node = [&](scene::Node* node, bool advance_prev = true) {
             if (!prev) {
-                wlr_scene_node_raise_to_top(node);
+                node->raise_to_top();
             } else {
-                wlr_scene_node_place_below(node, prev);
+                node->place_below(prev);
             }
             if (advance_prev) {
                 prev = node;
             }
         };
         auto place = [&](Window* w) {
-            place_node(&w->scene_tree()->node, w != top_fullscreen || !in_fullscreen_layer);
+            place_node(w->scene_tree(), w != top_fullscreen || !in_fullscreen_layer);
             if (is_active_ws) {
                 if (auto* xsurf = w->xwayland_surface()) {
                     wlr_xwayland_surface_restack(xsurf, prev_xsurf,
@@ -269,7 +269,7 @@ namespace frost {
 
         for (const auto& cw : m_closing_windows) {
             if (cw->tree() && cw->is_floating()) {
-                place_node(&cw->tree()->node);
+                place_node(cw->tree());
             }
         }
 
@@ -317,7 +317,7 @@ namespace frost {
 
         for (const auto& cw : m_closing_windows) {
             if (cw->tree() && !cw->is_floating()) {
-                place_node(&cw->tree()->node);
+                place_node(cw->tree());
             }
         }
 
@@ -327,8 +327,8 @@ namespace frost {
             }
         }
 
-        if (is_busy_output && m_tree && m_tree->node.enabled && m_output.compositor().outputs().size() > 1) {
-            apply_slide_clip(m_tree->node.x);
+        if (is_busy_output && m_tree && m_tree->enabled() && m_output.compositor().outputs().size() > 1) {
+            apply_slide_clip(m_tree->x());
         }
 
         m_output.compositor().update_popup_positions();

@@ -28,16 +28,16 @@ namespace frost::ui {
     }
 
     ExitDialog::ExitDialog(Compositor& compositor)
-        : m_compositor(compositor), m_tree(wlr_scene_tree_create(m_compositor.scene().ui())) {
+        : m_compositor(compositor), m_tree(m_compositor.scene().ui()->create_tree()) {
         if (m_tree) {
-            wlr_scene_node_set_enabled(&m_tree->node, false);
+            m_tree->set_enabled(false);
         }
     }
 
     ExitDialog::~ExitDialog() {
         clear_scene();
         if (m_tree) {
-            wlr_scene_node_destroy(&m_tree->node);
+            m_tree->destroy();
             m_tree = nullptr;
         }
         m_cache.clear();
@@ -154,12 +154,8 @@ namespace frost::ui {
         if (!m_tree) {
             return;
         }
-        wlr_scene_node_set_enabled(&m_tree->node, false);
-        wlr_scene_node* child = nullptr;
-        wlr_scene_node* next = nullptr;
-        wl_list_for_each_safe(child, next, &m_tree->children, link) {
-            wlr_scene_node_destroy(child);
-        }
+        m_tree->set_enabled(false);
+        m_tree->destroy_children();
     }
 
     void ExitDialog::rebuild_scene() {
@@ -183,15 +179,15 @@ namespace frost::ui {
             }
 
             static constexpr std::array<float, 4> init_color{0.0f, 0.0f, 0.0f, 0.0f};
-            wlr_scene_rect* backdrop = wlr_scene_rect_create(m_tree, box.width, box.height, init_color.data());
+            scene::Rect* backdrop = m_tree->create_rect(box.width, box.height, init_color);
             if (!backdrop) {
                 continue;
             }
-            wlr_scene_node_set_position(&backdrop->node, box.x, box.y);
+            backdrop->set_position(box.x, box.y);
 
-            wlr_scene_buffer* dialog = wlr_scene_buffer_create(m_tree, buf->raw());
+            scene::Buffer* dialog = m_tree->create_buffer(buf->raw());
             if (!dialog) {
-                wlr_scene_node_destroy(&backdrop->node);
+                backdrop->destroy();
                 continue;
             }
 
@@ -204,7 +200,7 @@ namespace frost::ui {
             });
         }
 
-        wlr_scene_node_set_enabled(&m_tree->node, !m_output_nodes.empty());
+        m_tree->set_enabled(!m_output_nodes.empty());
     }
 
     void ExitDialog::apply_visuals() noexcept {
@@ -214,7 +210,7 @@ namespace frost::ui {
         const std::array<float, 4> backdrop_color{0.0f, 0.0f, 0.0f, backdrop_alpha * opacity};
 
         for (const auto& node : m_output_nodes) {
-            wlr_scene_rect_set_color(node.backdrop, backdrop_color.data());
+            node.backdrop->set_color(backdrop_color);
 
             int dst_w = scaled_extent(node.logical_width, anim_scale);
             int dst_h = scaled_extent(node.logical_height, anim_scale);
@@ -227,9 +223,9 @@ namespace frost::ui {
             const int x = node.box.x + center_offset(node.box.width, dst_w);
             const int y = node.box.y + center_offset(node.box.height, dst_h);
 
-            wlr_scene_node_set_position(&node.dialog->node, x, y);
-            wlr_scene_buffer_set_dest_size(node.dialog, dst_w, dst_h);
-            wlr_scene_buffer_set_opacity(node.dialog, opacity);
+            node.dialog->set_position(x, y);
+            node.dialog->set_dest_size(dst_w, dst_h);
+            node.dialog->set_opacity(opacity);
         }
     }
 

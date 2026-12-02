@@ -40,7 +40,7 @@ namespace frost {
         }
         void apply_runtime_override(OutputConfig cfg) noexcept;
         void sync_file_config(const OutputConfig* cfg);
-        [[nodiscard]] wlr_scene_output* scene_output() const noexcept { return m_scene_output; }
+        [[nodiscard]] scene::SceneOutput* scene_output() const noexcept { return m_scene_output.get(); }
         bool apply_config(const OutputConfig* cfg, bool initial = false);
         [[nodiscard]] bool is_nested() const noexcept;
         [[nodiscard]] wlr_box layout_box() const noexcept;
@@ -77,7 +77,7 @@ namespace frost {
 
         Compositor& m_compositor;
         wlr_output* m_wlr_output = nullptr;
-        wlr_scene_output* m_scene_output = nullptr;
+        std::unique_ptr<scene::SceneOutput> m_scene_output;
         wlr_box m_layout_box{};
         wlr_box m_usable_area{};
         wlr_ext_workspace_group_handle_v1* m_workspace_group = nullptr;
@@ -86,7 +86,7 @@ namespace frost {
         Workspace* m_active_workspace = nullptr;
         WorkspaceAnimation m_animation;
         wlr_session_lock_surface_v1* m_lock_surface = nullptr;
-        wlr_scene_tree* m_scene_lock_surface = nullptr;
+        scene::Tree* m_scene_lock_surface = nullptr;
         uint32_t m_lock_configured_width = 0;
         uint32_t m_lock_configured_height = 0;
         bool m_config_disabled = false;

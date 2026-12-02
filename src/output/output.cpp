@@ -78,9 +78,7 @@ namespace frost {
     Output::~Output() {
         destroy_lock_surface();
         m_listeners.clear();
-        if (m_scene_output) {
-            wlr_scene_output_destroy(m_scene_output);
-        }
+        m_scene_output.reset();
         if (m_wlr_output && m_compositor.output_layout()) {
             wlr_output_layout_remove(m_compositor.output_layout(), m_wlr_output);
         }
@@ -143,19 +141,23 @@ namespace frost {
             wlr_output_schedule_frame(m_wlr_output);
         }
 
-        if (wlr_scene_output_needs_frame(m_scene_output)) {
+        if (m_scene_output->needs_frame()) {
             wlr_output_state state;
             wlr_output_state_init(&state);
-            if (wlr_scene_output_build_state(m_scene_output, &state, nullptr)) {
+            if (m_scene_output->build_state(&state)) {
                 if ((state.committed & WLR_OUTPUT_STATE_BUFFER) && m_compositor.allows_tearing(this)) {
                     state.tearing_page_flip = true;
                     if (!wlr_output_test_state(m_wlr_output, &state)) {
                         state.tearing_page_flip = false;
                     }
                 }
-                if (!wlr_output_commit_state(m_wlr_output, &state) && state.tearing_page_flip) {
+                bool committed = wlr_output_commit_state(m_wlr_output, &state);
+                if (!committed && state.tearing_page_flip) {
                     state.tearing_page_flip = false;
-                    wlr_output_commit_state(m_wlr_output, &state);
+                    committed = wlr_output_commit_state(m_wlr_output, &state);
+                }
+                if (!committed) {
+                    m_scene_output->on_commit_failed();
                 }
             }
             wlr_output_state_finish(&state);
@@ -163,7 +165,7 @@ namespace frost {
 
         timespec frame_time{};
         clock_gettime(CLOCK_MONOTONIC, &frame_time);
-        wlr_scene_output_send_frame_done(m_scene_output, &frame_time);
+        m_scene_output->send_frame_done(&frame_time);
     }
 
     void Output::apply_runtime_override(OutputConfig cfg) noexcept {
@@ -409,7 +411,7 @@ namespace frost {
                 for (const auto& ls : m_layers) {
                     if (ls->scene_layer() && ls->is_initialized() && ls->layer() == layer &&
                         (ls->exclusive_zone() > 0) == exclusive) {
-                        wlr_scene_layer_surface_v1_configure(ls->scene_layer(), &full_area, &usable_area);
+                        ls->scene_layer()->configure(full_area, usable_area);
                     }
                 }
             }
@@ -430,9 +432,9 @@ namespace frost {
 
     void Output::set_lock_surface(wlr_session_lock_surface_v1* lock_surface) {
         m_lock_surface = lock_surface;
-        m_scene_lock_surface = wlr_scene_tree_create(m_compositor.scene().lock_surfaces());
+        m_scene_lock_surface = m_compositor.scene().lock_surfaces()->create_tree();
         if (m_scene_lock_surface) {
-            wlr_scene_subsurface_tree_create(m_scene_lock_surface, m_lock_surface->surface);
+            scene::create_subsurface_tree(m_scene_lock_surface, m_lock_surface->surface);
         }
         m_lock_surface_listeners.listen(&m_lock_surface->surface->events.map, this, &Output::on_lock_surface_map);
         m_lock_surface_listeners.listen(&m_lock_surface->events.destroy, this, &Output::on_lock_surface_destroy);
@@ -445,8 +447,8 @@ namespace frost {
         }
         const wlr_box box = layout_box();
         if (m_scene_lock_surface) {
-            wlr_scene_node_set_enabled(&m_scene_lock_surface->node, is_enabled());
-            wlr_scene_node_set_position(&m_scene_lock_surface->node, box.x, box.y);
+            m_scene_lock_surface->set_enabled(is_enabled());
+            m_scene_lock_surface->set_position(box.x, box.y);
         }
         int eff_width = 0;
         int eff_height = 0;
@@ -471,7 +473,7 @@ namespace frost {
         m_lock_configured_width = 0;
         m_lock_configured_height = 0;
         if (m_scene_lock_surface) {
-            wlr_scene_node_destroy(&m_scene_lock_surface->node);
+            m_scene_lock_surface->destroy();
             m_scene_lock_surface = nullptr;
         }
     }

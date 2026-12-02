@@ -135,7 +135,7 @@ namespace frost {
         void focus_surface(wlr_surface* surface);
         void refocus();
         void focus_layer(Layer* layer);
-        void dismiss_popups(wlr_scene_tree* root = nullptr, wlr_scene_tree* except_root = nullptr);
+        void dismiss_popups(scene::Tree* root = nullptr, scene::Tree* except_root = nullptr);
         void update_popup_positions() noexcept;
         void update_cursor_focus() noexcept;
 

@@ -42,8 +42,8 @@ namespace frost::ui {
         };
 
         struct OutputNode {
-            wlr_scene_rect* backdrop = nullptr;
-            wlr_scene_buffer* dialog = nullptr;
+            scene::Rect* backdrop = nullptr;
+            scene::Buffer* dialog = nullptr;
             int logical_width = 0;
             int logical_height = 0;
             wlr_box box{};
@@ -55,7 +55,7 @@ namespace frost::ui {
         void schedule_frames() const noexcept;
 
         Compositor& m_compositor;
-        wlr_scene_tree* m_tree = nullptr;
+        scene::Tree* m_tree = nullptr;
         State m_state = State::Hidden;
         Spring m_spring{0.0, {.stiffness = 500.0, .damping_ratio = 0.6, .pos_epsilon = 0.01, .vel_epsilon = 0.05}};
         TimePoint m_last_time{};

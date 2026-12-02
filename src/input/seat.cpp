@@ -43,7 +43,7 @@ namespace frost::input {
                 return lock_out && lock_out->is_enabled();
             }
             if (const Window* win = Window::try_from(root)) {
-                if (!win->workspace() || !win->scene_tree() || !win->scene_tree()->node.enabled) {
+                if (!win->workspace() || !win->scene_tree() || !win->scene_tree()->enabled()) {
                     return false;
                 }
                 const Output& out = win->workspace()->output();
@@ -139,7 +139,7 @@ namespace frost::input {
     void Seat::on_start_drag(wlr_drag* drag) {
         m_input.cursor().clear_button_grab();
         if (drag->icon) {
-            wlr_scene_drag_icon_create(m_input.compositor().scene().drag_icons(), drag->icon);
+            scene::create_drag_icon(m_input.compositor().scene().drag_icons(), drag->icon);
             update_drag_icons_position();
         }
         m_drag_listeners.clear();
@@ -167,17 +167,16 @@ namespace frost::input {
     }
 
     void Seat::update_drag_icons_position() noexcept {
-        wlr_scene_tree* drag_icons = m_input.compositor().scene().drag_icons();
-        if (wl_list_empty(&drag_icons->children)) {
+        scene::Tree* drag_icons = m_input.compositor().scene().drag_icons();
+        if (drag_icons->children().empty()) {
             return;
         }
 
         const int cx = static_cast<int>(std::round(m_input.cursor().x()));
         const int cy = static_cast<int>(std::round(m_input.cursor().y()));
 
-        wlr_scene_node* node = nullptr;
-        wl_list_for_each(node, &drag_icons->children, link) {
-            wlr_scene_node_set_position(node, cx, cy);
+        for (scene::Node* node : drag_icons->children()) {
+            node->set_position(cx, cy);
         }
     }
 
@@ -217,8 +216,9 @@ namespace frost::input {
         auto& inh = m_idle_inhibitors.emplace_back(std::make_unique<IdleInhibitor>(surface));
         auto* ptr = inh.get();
         ptr->listeners.listen(&inhibitor->events.destroy, [this, ptr](void*) {
-            erase_unique_ptr(m_idle_inhibitors, ptr);
-            update_idle_inhibit();
+            Seat* self = this;
+            erase_unique_ptr(self->m_idle_inhibitors, ptr);
+            self->update_idle_inhibit();
         });
         ptr->listeners.listen(&surface->events.map, this, &Seat::update_idle_inhibit);
         ptr->listeners.listen(&surface->events.unmap, this, &Seat::update_idle_inhibit);

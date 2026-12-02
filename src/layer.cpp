@@ -7,9 +7,9 @@ namespace frost {
 
     Layer::Layer(Output& output, wlr_layer_surface_v1* layer_surface)
         : m_output(output), m_layer_surface(layer_surface) {
-        wlr_scene_tree* parent = m_output.compositor().scene().layer_tree(layer_surface->pending.layer);
-        m_scene_layer = wlr_scene_layer_surface_v1_create(parent, layer_surface);
-        m_scene_tree = m_scene_layer ? m_scene_layer->tree : nullptr;
+        scene::Tree* parent = m_output.compositor().scene().layer_tree(layer_surface->pending.layer);
+        m_scene_layer = std::make_unique<scene::LayerSurface>(parent, layer_surface);
+        m_scene_tree = m_scene_layer->tree();
         layer_surface->data = this;
 
         m_listeners.listen(&layer_surface->surface->events.commit, this, &Layer::on_commit);
@@ -22,6 +22,8 @@ namespace frost {
     Layer::~Layer() {
         m_listeners.clear();
         m_output.compositor().dismiss_popups(m_scene_tree);
+        m_scene_tree = nullptr;
+        m_scene_layer.reset();
         if (m_layer_surface) {
             m_layer_surface->data = nullptr;
         }
@@ -29,8 +31,8 @@ namespace frost {
 
     void Layer::on_commit() {
         if ((m_layer_surface->current.committed & WLR_LAYER_SURFACE_V1_STATE_LAYER) && m_scene_tree) {
-            wlr_scene_tree* new_parent = m_output.compositor().scene().layer_tree(layer());
-            wlr_scene_node_reparent(&m_scene_tree->node, new_parent);
+            scene::Tree* new_parent = m_output.compositor().scene().layer_tree(layer());
+            m_scene_tree->reparent(new_parent);
         }
 
         constexpr uint32_t arrange_mask = WLR_LAYER_SURFACE_V1_STATE_DESIRED_SIZE | WLR_LAYER_SURFACE_V1_STATE_ANCHOR |

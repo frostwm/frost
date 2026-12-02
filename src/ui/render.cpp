@@ -61,6 +61,7 @@ namespace frost::ui {
 
         void cairo_buffer_destroy(wlr_buffer* wlr_buf) {
             auto* buf = reinterpret_cast<CairoBuffer*>(wlr_buf);
+            wlr_buffer_finish(&buf->base);
             if (buf->surface) {
                 cairo_surface_destroy(buf->surface);
                 buf->surface = nullptr;

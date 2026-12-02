@@ -1,0 +1,214 @@
+#include "frost/render/shader.hpp"
+#include "frost/log.hpp"
+
+#include <array>
+#include <string>
+
+namespace frost::render {
+
+    namespace {
+
+        constexpr char k_rect_vert_data[] = {
+#embed "../../resources/shaders/rect.vert"
+        };
+        constexpr std::string_view k_rect_vert(k_rect_vert_data, sizeof(k_rect_vert_data));
+
+        constexpr char k_rect_frag_data[] = {
+#embed "../../resources/shaders/rect.frag"
+        };
+        constexpr std::string_view k_rect_frag(k_rect_frag_data, sizeof(k_rect_frag_data));
+
+        constexpr char k_tex_vert_data[] = {
+#embed "../../resources/shaders/tex.vert"
+        };
+        constexpr std::string_view k_tex_vert(k_tex_vert_data, sizeof(k_tex_vert_data));
+
+        constexpr char k_tex_frag_data[] = {
+#embed "../../resources/shaders/tex.frag"
+        };
+        constexpr std::string_view k_tex_frag(k_tex_frag_data, sizeof(k_tex_frag_data));
+
+        constexpr char k_output_encode_frag_data[] = {
+#embed "../../resources/shaders/output_encode.frag"
+        };
+        constexpr std::string_view k_output_encode_frag(k_output_encode_frag_data, sizeof(k_output_encode_frag_data));
+
+    }
+
+    ShaderCache::~ShaderCache() {
+        destroy();
+    }
+
+    GLuint ShaderCache::compile(GLenum type, std::string_view prefix, std::string_view src) {
+        const GLuint shader = glCreateShader(type);
+        if (shader == 0) {
+            return 0;
+        }
+
+        std::string combined;
+        if (prefix.empty()) {
+            combined.assign(src);
+        } else {
+            const size_t first_nl = src.find('\n');
+            if (first_nl != std::string_view::npos && src.starts_with("#version")) {
+                combined.reserve(src.size() + prefix.size() + 1);
+                combined.append(src.substr(0, first_nl + 1));
+                combined.append(prefix);
+                combined.push_back('\n');
+                combined.append(src.substr(first_nl + 1));
+            } else {
+                combined.reserve(src.size() + prefix.size() + 1);
+                combined.append(prefix);
+                combined.push_back('\n');
+                combined.append(src);
+            }
+        }
+
+        const GLchar* ptr = combined.c_str();
+        const auto len = static_cast<GLint>(combined.size());
+        glShaderSource(shader, 1, &ptr, &len);
+        glCompileShader(shader);
+
+        GLint status = GL_FALSE;
+        glGetShaderiv(shader, GL_COMPILE_STATUS, &status);
+        if (status != GL_TRUE) {
+            std::array<GLchar, 1024> log_buf{};
+            GLsizei log_len = 0;
+            glGetShaderInfoLog(shader, static_cast<GLsizei>(log_buf.size()), &log_len, log_buf.data());
+            log_error("shader compilation failed: {}", std::string_view(log_buf.data(), static_cast<size_t>(log_len)));
+            glDeleteShader(shader);
+            return 0;
+        }
+        return shader;
+    }
+
+    GLuint ShaderCache::link(GLuint vert, GLuint frag) {
+        const GLuint program = glCreateProgram();
+        if (program == 0) {
+            return 0;
+        }
+        glAttachShader(program, vert);
+        glAttachShader(program, frag);
+        glLinkProgram(program);
+        glDetachShader(program, vert);
+        glDetachShader(program, frag);
+
+        GLint status = GL_FALSE;
+        glGetProgramiv(program, GL_LINK_STATUS, &status);
+        if (status != GL_TRUE) {
+            std::array<GLchar, 1024> log_buf{};
+            GLsizei log_len = 0;
+            glGetProgramInfoLog(program, static_cast<GLsizei>(log_buf.size()), &log_len, log_buf.data());
+            log_error("shader link failed: {}", std::string_view(log_buf.data(), static_cast<size_t>(log_len)));
+            glDeleteProgram(program);
+            return 0;
+        }
+        return program;
+    }
+
+    bool ShaderCache::init(const GlExtensions& gl_exts) {
+        auto build_tex = [&](TexProgram& dst, std::string_view frag_prefix) -> bool {
+            const GLuint v = compile(GL_VERTEX_SHADER, "", k_tex_vert);
+            const GLuint f = compile(GL_FRAGMENT_SHADER, frag_prefix, k_tex_frag);
+            if (v == 0 || f == 0) {
+                glDeleteShader(v);
+                glDeleteShader(f);
+                return false;
+            }
+            dst.program = link(v, f);
+            glDeleteShader(v);
+            glDeleteShader(f);
+            if (dst.program == 0) {
+                return false;
+            }
+            dst.u_proj = glGetUniformLocation(dst.program, "u_proj");
+            dst.u_tex_proj = glGetUniformLocation(dst.program, "u_tex_proj");
+            dst.u_tex = glGetUniformLocation(dst.program, "u_tex");
+            dst.u_alpha = glGetUniformLocation(dst.program, "u_alpha");
+            dst.u_has_alpha = glGetUniformLocation(dst.program, "u_has_alpha");
+            dst.u_tf = glGetUniformLocation(dst.program, "u_tf");
+            dst.u_has_color_matrix = glGetUniformLocation(dst.program, "u_has_color_matrix");
+            dst.u_color_matrix = glGetUniformLocation(dst.program, "u_color_matrix");
+            dst.u_luminance_mult = glGetUniformLocation(dst.program, "u_luminance_mult");
+            dst.u_encode_output = glGetUniformLocation(dst.program, "u_encode_output");
+            return true;
+        };
+
+        {
+            const GLuint v = compile(GL_VERTEX_SHADER, "", k_rect_vert);
+            const GLuint f = compile(GL_FRAGMENT_SHADER, "", k_rect_frag);
+            if (v == 0 || f == 0) {
+                glDeleteShader(v);
+                glDeleteShader(f);
+                return false;
+            }
+            m_rect.program = link(v, f);
+            glDeleteShader(v);
+            glDeleteShader(f);
+            if (m_rect.program == 0) {
+                return false;
+            }
+            m_rect.u_proj = glGetUniformLocation(m_rect.program, "u_proj");
+            m_rect.u_color = glGetUniformLocation(m_rect.program, "u_color");
+        }
+
+        if (!build_tex(m_tex_2d, "")) {
+            return false;
+        }
+
+        if (gl_exts.oes_egl_image_external_essl3) {
+            if (!build_tex(m_tex_oes, "#define EXTERNAL_OES")) {
+                log_error("failed to compile external OES texture shader");
+            }
+        }
+
+        {
+            const GLuint v = compile(GL_VERTEX_SHADER, "", k_tex_vert);
+            const GLuint f = compile(GL_FRAGMENT_SHADER, "", k_output_encode_frag);
+            if (v != 0 && f != 0) {
+                m_output_encode.program = link(v, f);
+                if (m_output_encode.program != 0) {
+                    m_output_encode.u_proj = glGetUniformLocation(m_output_encode.program, "u_proj");
+                    m_output_encode.u_tex_proj = glGetUniformLocation(m_output_encode.program, "u_tex_proj");
+                    m_output_encode.u_tex = glGetUniformLocation(m_output_encode.program, "u_tex");
+                    m_output_encode.u_lut = glGetUniformLocation(m_output_encode.program, "u_lut");
+                    m_output_encode.u_lut_scale = glGetUniformLocation(m_output_encode.program, "u_lut_scale");
+                    m_output_encode.u_lut_offset = glGetUniformLocation(m_output_encode.program, "u_lut_offset");
+                }
+            }
+            glDeleteShader(v);
+            glDeleteShader(f);
+        }
+
+        return true;
+    }
+
+    void ShaderCache::destroy() noexcept {
+        const bool has_ctx = eglGetCurrentContext() != EGL_NO_CONTEXT;
+        if (m_rect.program != 0) {
+            if (has_ctx) {
+                glDeleteProgram(m_rect.program);
+            }
+            m_rect = {};
+        }
+        if (m_tex_2d.program != 0) {
+            if (has_ctx) {
+                glDeleteProgram(m_tex_2d.program);
+            }
+            m_tex_2d = {};
+        }
+        if (m_tex_oes.program != 0) {
+            if (has_ctx) {
+                glDeleteProgram(m_tex_oes.program);
+            }
+            m_tex_oes = {};
+        }
+        if (m_output_encode.program != 0) {
+            if (has_ctx) {
+                glDeleteProgram(m_output_encode.program);
+            }
+            m_output_encode = {};
+        }
+    }
+
+}

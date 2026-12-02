@@ -29,6 +29,7 @@ namespace frost::window {
         [[nodiscard]] std::pair<int, int> geometry_offset() const noexcept override {
             return {m_toplevel->base->geometry.x, m_toplevel->base->geometry.y};
         }
+        [[nodiscard]] scene::Tree* clip_target() const noexcept override { return m_subsurface_tree; }
         void apply_activated(bool activated) noexcept override;
         void apply_fullscreen(bool fullscreen) noexcept override;
         void apply_maximized(bool maximized) noexcept override;
@@ -59,6 +60,7 @@ namespace frost::window {
         void on_destroy_dialog();
 
         wlr_xdg_toplevel* m_toplevel = nullptr;
+        scene::Tree* m_subsurface_tree = nullptr;
         wlr_xdg_toplevel_decoration_v1* m_decoration = nullptr;
         wlr_xdg_dialog_v1* m_dialog = nullptr;
         uint32_t m_resize_serial = 0;

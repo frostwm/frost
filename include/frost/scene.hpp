@@ -1,11 +1,14 @@
 #pragma once
 
+#include "frost/listener.hpp"
+#include "frost/scene/graph.hpp"
 #include "frost/wlroots.hpp"
 
 #include <algorithm>
 #include <array>
 #include <memory>
 #include <span>
+#include <vector>
 
 namespace frost {
 
@@ -14,75 +17,80 @@ namespace frost {
 
     class Border {
     public:
-        void init(wlr_scene_tree* parent) noexcept;
+        void init(scene::Tree* parent) noexcept;
         void update(int w, int h, int bw, const std::array<float, 4>& color, float opacity = 1.0f,
                     const wlr_box* clip = nullptr) noexcept;
         void hide() noexcept;
         [[nodiscard]] bool is_enabled() const noexcept {
-            return std::ranges::any_of(m_rects, [](const auto* r) { return r && r->node.enabled; });
+            return std::ranges::any_of(m_rects, [](const auto* r) { return r && r->enabled(); });
         }
 
     private:
-        std::array<wlr_scene_rect*, 4> m_rects{};
+        std::array<scene::Rect*, 4> m_rects{};
     };
 
     class Scene {
     public:
-        Scene(wl_display* display, wlr_output_layout* output_layout);
+        Scene(wl_display* display, wlr_output_layout* output_layout, bool supports_output_color_transform = true);
         ~Scene();
 
         Scene(const Scene&) = delete;
         Scene& operator=(const Scene&) = delete;
 
-        void set_linux_dmabuf_v1(wlr_linux_dmabuf_v1* dmabuf) noexcept {
-            if (m_scene && dmabuf) {
-                wlr_scene_set_linux_dmabuf_v1(m_scene, dmabuf);
-            }
-        }
+        void set_linux_dmabuf_v1(wlr_linux_dmabuf_v1* dmabuf) noexcept { m_dmabuf = dmabuf; }
+        void set_color_manager_v1(wlr_color_manager_v1* color_manager) noexcept { m_color_manager = color_manager; }
+        [[nodiscard]] wlr_linux_dmabuf_v1* linux_dmabuf() const noexcept { return m_dmabuf; }
+        [[nodiscard]] wlr_color_manager_v1* color_manager() const noexcept { return m_color_manager; }
 
-        void set_color_manager_v1(wlr_color_manager_v1* color_manager) noexcept {
-            if (m_scene && color_manager) {
-                wlr_scene_set_color_manager_v1(m_scene, color_manager);
-            }
-        }
-
-        [[nodiscard]] wlr_scene_tree* windows() const noexcept { return m_scene_windows; }
-        [[nodiscard]] wlr_scene_tree* fullscreen() const noexcept { return m_scene_fullscreen; }
-        [[nodiscard]] wlr_scene_tree* popups() const noexcept { return m_scene_popups; }
-        [[nodiscard]] wlr_scene_tree* window_popups() const noexcept { return m_scene_window_popups; }
-        [[nodiscard]] wlr_scene_tree* drag_icons() const noexcept { return m_scene_drag_icons; }
-        [[nodiscard]] wlr_scene_tree* lock_surfaces() const noexcept { return m_scene_lock_surfaces; }
-        [[nodiscard]] wlr_scene_tree* ui() const noexcept { return m_scene_ui; }
-        [[nodiscard]] wlr_scene_tree* layer_tree(zwlr_layer_shell_v1_layer layer) const noexcept;
+        [[nodiscard]] scene::Tree* root() const noexcept { return m_root.get(); }
+        [[nodiscard]] scene::Tree* windows() const noexcept { return m_scene_windows; }
+        [[nodiscard]] scene::Tree* fullscreen() const noexcept { return m_scene_fullscreen; }
+        [[nodiscard]] scene::Tree* popups() const noexcept { return m_scene_popups; }
+        [[nodiscard]] scene::Tree* window_popups() const noexcept { return m_scene_window_popups; }
+        [[nodiscard]] scene::Tree* drag_icons() const noexcept { return m_scene_drag_icons; }
+        [[nodiscard]] scene::Tree* lock_surfaces() const noexcept { return m_scene_lock_surfaces; }
+        [[nodiscard]] scene::Tree* ui() const noexcept { return m_scene_ui; }
+        [[nodiscard]] scene::Tree* layer_tree(zwlr_layer_shell_v1_layer layer) const noexcept;
 
         void set_session_lock_active(bool active);
         void update_lock_background(std::span<const std::unique_ptr<Output>> outputs);
 
-        wlr_scene_output* create_output(wlr_output* output);
-        void add_to_output_layout(wlr_output_layout_output* layout_output, wlr_scene_output* scene_output) noexcept;
+        [[nodiscard]] std::unique_ptr<scene::SceneOutput> create_output(wlr_output* output);
+        void unregister_output(scene::SceneOutput* output) noexcept;
+        void add_to_output_layout(wlr_output_layout_output* layout_output, scene::SceneOutput* scene_output) noexcept;
+        void damage_box(const wlr_box& box) noexcept;
+        void damage_all_outputs() noexcept;
 
         [[nodiscard]] wlr_surface* surface_at(double lx, double ly, double* sx, double* sy) const;
         [[nodiscard]] Window* window_at(double lx, double ly, wlr_surface** surface, double* sx, double* sy) const;
         [[nodiscard]] bool surface_coords(wlr_surface* surface, int& lx, int& ly) const noexcept;
 
     private:
-        [[nodiscard]] wlr_scene_node* interactive_node_at(double lx, double ly, double* sx, double* sy) const;
+        [[nodiscard]] scene::Node* interactive_node_at(double lx, double ly, double* sx, double* sy) const;
+        void on_set_gamma(const wlr_gamma_control_manager_v1_set_gamma_event* event);
+        void on_layout_change();
 
-        wlr_scene* m_scene = nullptr;
-        wlr_scene_tree* m_scene_background = nullptr;
-        wlr_scene_tree* m_scene_bottom = nullptr;
-        wlr_scene_tree* m_scene_windows = nullptr;
-        wlr_scene_tree* m_scene_top = nullptr;
-        wlr_scene_tree* m_scene_fullscreen = nullptr;
-        wlr_scene_tree* m_scene_window_popups = nullptr;
-        wlr_scene_tree* m_scene_overlay = nullptr;
-        wlr_scene_tree* m_scene_popups = nullptr;
-        wlr_scene_tree* m_scene_drag_icons = nullptr;
-        wlr_scene_tree* m_scene_lock = nullptr;
-        wlr_scene_tree* m_scene_lock_background = nullptr;
-        wlr_scene_tree* m_scene_lock_surfaces = nullptr;
-        wlr_scene_tree* m_scene_ui = nullptr;
-        wlr_scene_output_layout* m_scene_layout = nullptr;
+        wlr_output_layout* m_output_layout = nullptr;
+        wlr_linux_dmabuf_v1* m_dmabuf = nullptr;
+        wlr_color_manager_v1* m_color_manager = nullptr;
+
+        std::unique_ptr<scene::Tree> m_root;
+        scene::Tree* m_scene_background = nullptr;
+        scene::Tree* m_scene_bottom = nullptr;
+        scene::Tree* m_scene_windows = nullptr;
+        scene::Tree* m_scene_top = nullptr;
+        scene::Tree* m_scene_fullscreen = nullptr;
+        scene::Tree* m_scene_window_popups = nullptr;
+        scene::Tree* m_scene_overlay = nullptr;
+        scene::Tree* m_scene_popups = nullptr;
+        scene::Tree* m_scene_drag_icons = nullptr;
+        scene::Tree* m_scene_lock = nullptr;
+        scene::Tree* m_scene_lock_background = nullptr;
+        scene::Tree* m_scene_lock_surfaces = nullptr;
+        scene::Tree* m_scene_ui = nullptr;
+
+        std::vector<scene::SceneOutput*> m_outputs;
+        ListenerGroup m_listeners;
     };
 
 }

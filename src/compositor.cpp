@@ -6,6 +6,7 @@
 #include "frost/log.hpp"
 #include "frost/output.hpp"
 #include "frost/popup.hpp"
+#include "frost/render/renderer.hpp"
 #include "frost/ui/dialog.hpp"
 #include "frost/util.hpp"
 #include "frost/window.hpp"
@@ -172,9 +173,9 @@ namespace frost {
 
         m_config = std::make_unique<Config>(event_loop, config_path, m_mod_key);
 
-        m_renderer = wlr_renderer_autocreate(m_backend);
+        m_renderer = render::Renderer::create(m_backend);
         if (!m_renderer) {
-            log_error("failed to create wlr_renderer");
+            log_error("failed to create frost renderer");
             return false;
         }
 
@@ -232,7 +233,8 @@ namespace frost {
 
         m_output_manager = std::make_unique<output::Manager>(*this);
 
-        m_scene = std::make_unique<Scene>(m_display, m_output_manager->layout());
+        m_scene =
+            std::make_unique<Scene>(m_display, m_output_manager->layout(), m_renderer->features.output_color_transform);
 
         if (m_renderer->features.input_color_transform) {
             static constexpr auto render_intents = std::to_array({
@@ -1076,7 +1078,7 @@ namespace frost {
         }
     }
 
-    void Compositor::dismiss_popups(wlr_scene_tree* root, wlr_scene_tree* except_root) {
+    void Compositor::dismiss_popups(scene::Tree* root, scene::Tree* except_root) {
         while (true) {
             auto it = std::ranges::find_if(std::views::reverse(m_popups), [root, except_root](const auto& p) {
                 if (!p->raw()) {
@@ -1140,11 +1142,11 @@ namespace frost {
             return;
         }
 
-        wlr_scene_tree* root_tree = nullptr;
+        scene::Tree* root_tree = nullptr;
         wlr_surface* root_surface = root_popup_parent(popup->parent);
         if (wlr_xdg_surface* toplevel = wlr_xdg_surface_try_from_wlr_surface(root_surface);
             toplevel && toplevel->data) {
-            root_tree = static_cast<wlr_scene_tree*>(toplevel->data);
+            root_tree = static_cast<scene::Tree*>(toplevel->data);
         } else if (auto* ls = Layer::try_from(root_surface)) {
             root_tree = ls->scene_tree();
         }
@@ -1183,7 +1185,7 @@ namespace frost {
             dismiss_popups(nullptr, layer->scene_tree());
         }
         if (layer->scene_tree()) {
-            wlr_scene_node_raise_to_top(&layer->scene_tree()->node);
+            layer->scene_tree()->raise_to_top();
         }
         focus_surface(layer->surface());
         m_input->cursor().update_focus();

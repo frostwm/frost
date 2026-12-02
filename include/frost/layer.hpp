@@ -1,7 +1,10 @@
 #pragma once
 
 #include "frost/listener.hpp"
+#include "frost/scene/graph.hpp"
 #include "frost/wlroots.hpp"
+
+#include <memory>
 
 namespace frost {
 
@@ -17,8 +20,8 @@ namespace frost {
 
         [[nodiscard]] wlr_layer_surface_v1* raw() const noexcept { return m_layer_surface; }
         [[nodiscard]] wlr_surface* surface() const noexcept { return m_layer_surface->surface; }
-        [[nodiscard]] wlr_scene_layer_surface_v1* scene_layer() const noexcept { return m_scene_layer; }
-        [[nodiscard]] wlr_scene_tree* scene_tree() const noexcept { return m_scene_tree; }
+        [[nodiscard]] scene::LayerSurface* scene_layer() const noexcept { return m_scene_layer.get(); }
+        [[nodiscard]] scene::Tree* scene_tree() const noexcept { return m_scene_tree; }
         [[nodiscard]] Output* output() const noexcept { return &m_output; }
         [[nodiscard]] bool is_mapped() const noexcept { return surface()->mapped; }
         [[nodiscard]] bool is_initialized() const noexcept { return m_layer_surface->initialized; }
@@ -50,8 +53,8 @@ namespace frost {
 
         Output& m_output;
         wlr_layer_surface_v1* m_layer_surface = nullptr;
-        wlr_scene_layer_surface_v1* m_scene_layer = nullptr;
-        wlr_scene_tree* m_scene_tree = nullptr;
+        std::unique_ptr<scene::LayerSurface> m_scene_layer;
+        scene::Tree* m_scene_tree = nullptr;
 
         ListenerGroup m_listeners;
     };

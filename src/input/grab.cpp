@@ -44,7 +44,7 @@ namespace frost::input {
     void TiledMoveGrab::start() {
         m_window->prepare_grab();
         if (m_window->scene_tree()) {
-            wlr_scene_node_raise_to_top(&m_window->scene_tree()->node);
+            m_window->scene_tree()->raise_to_top();
         }
         m_initial_box = m_window->geometry_box();
     }

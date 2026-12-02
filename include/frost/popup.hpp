@@ -1,6 +1,7 @@
 #pragma once
 
 #include "frost/listener.hpp"
+#include "frost/scene/graph.hpp"
 #include "frost/wlroots.hpp"
 
 namespace frost {
@@ -10,7 +11,7 @@ namespace frost {
 
     class Popup {
     public:
-        Popup(Compositor& compositor, wlr_xdg_popup* xdg_popup, wlr_scene_tree* root_tree);
+        Popup(Compositor& compositor, wlr_xdg_popup* xdg_popup, scene::Tree* root_tree);
         Popup(Compositor& compositor, wlr_xwayland_surface* xsurface);
         ~Popup();
 
@@ -19,7 +20,7 @@ namespace frost {
 
         [[nodiscard]] wlr_xdg_popup* raw() const noexcept { return m_xdg_popup; }
         [[nodiscard]] wlr_xwayland_surface* xwayland_surface() const noexcept { return m_xwayland_surface; }
-        [[nodiscard]] wlr_scene_tree* root_tree() const noexcept { return m_root_tree; }
+        [[nodiscard]] scene::Tree* root_tree() const noexcept { return m_root_tree; }
         [[nodiscard]] bool is_visible_on(const wlr_box& output_box) const noexcept;
         void update_position() noexcept;
 
@@ -41,8 +42,8 @@ namespace frost {
         Compositor& m_compositor;
         wlr_xdg_popup* m_xdg_popup = nullptr;
         wlr_xwayland_surface* m_xwayland_surface = nullptr;
-        wlr_scene_tree* m_root_tree = nullptr;
-        wlr_scene_tree* m_wrapper_tree = nullptr;
+        scene::Tree* m_root_tree = nullptr;
+        scene::Tree* m_wrapper_tree = nullptr;
         Workspace* m_workspace = nullptr;
 
         ListenerGroup m_listeners;

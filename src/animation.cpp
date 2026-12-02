@@ -64,12 +64,12 @@ namespace frost {
 
     void WorkspaceAnimation::apply_positions(int current_x) noexcept {
         if (m_current) {
-            wlr_scene_node_set_position(&m_current->tree()->node, current_x, 0);
-            wlr_scene_node_set_enabled(&m_current->tree()->node, true);
+            m_current->tree()->set_position(current_x, 0);
+            m_current->tree()->set_enabled(true);
         }
         if (m_outgoing && m_outgoing != m_current) {
-            wlr_scene_node_set_position(&m_outgoing->tree()->node, current_x + m_outgoing_offset, 0);
-            wlr_scene_node_set_enabled(&m_outgoing->tree()->node, true);
+            m_outgoing->tree()->set_position(current_x + m_outgoing_offset, 0);
+            m_outgoing->tree()->set_enabled(true);
         }
         if (m_current) {
             if (m_current->output().compositor().outputs().size() > 1) {
@@ -290,11 +290,11 @@ namespace frost {
 
     ClosingWindow::~ClosingWindow() {
         if (m_tree) {
-            wlr_scene_node_destroy(&m_tree->node);
+            m_tree->destroy();
         }
     }
 
-    std::unique_ptr<ClosingWindow> ClosingWindow::capture(wlr_scene_tree* parent, const Window& window,
+    std::unique_ptr<ClosingWindow> ClosingWindow::capture(scene::Tree* parent, const Window& window,
                                                           const BorderConfig& border_cfg, double initial_progress) {
         if (!parent || !window.scene_tree()) {
             return nullptr;
@@ -305,72 +305,70 @@ namespace frost {
         }
 
         auto closing = std::make_unique<ClosingWindow>();
-        closing->m_tree = wlr_scene_tree_create(parent);
+        closing->m_tree = parent->create_tree();
         if (!closing->m_tree) {
+            return nullptr;
+        }
+        closing->m_content_tree = closing->m_tree->create_tree();
+        if (!closing->m_content_tree) {
             return nullptr;
         }
 
         int win_lx = 0;
         int win_ly = 0;
-        wlr_scene_node_coords(&window.scene_tree()->node, &win_lx, &win_ly);
+        static_cast<void>(window.scene_tree()->coords(win_lx, win_ly));
+
+        if (const scene::Tree* clip_t = window.clip_target(); clip_t && clip_t->clip()) {
+            int clip_lx = 0;
+            int clip_ly = 0;
+            static_cast<void>(clip_t->coords(clip_lx, clip_ly));
+            wlr_box c = *clip_t->clip();
+            c.x += clip_lx - win_lx;
+            c.y += clip_ly - win_ly;
+            closing->m_clip = c;
+        }
 
         closing->m_box = box;
         closing->m_is_floating = window.is_floating();
 
-        struct CloneContext {
-            wlr_scene_tree* tree;
-            int win_lx;
-            int win_ly;
-            std::vector<Buffer>* buffers;
-        } ctx{
-            .tree = closing->m_tree,
-            .win_lx = win_lx,
-            .win_ly = win_ly,
-            .buffers = &closing->m_buffers,
-        };
+        window.scene_tree()->for_each_buffer([&](scene::Buffer* src, int sx, int sy) {
+            if (!src || !src->raw_buffer()) {
+                return;
+            }
+            scene::Buffer* clone = closing->m_content_tree->create_buffer(src->raw_buffer());
+            if (!clone) {
+                return;
+            }
 
-        wlr_scene_node_for_each_buffer(
-            &window.scene_tree()->node,
-            [](wlr_scene_buffer* src, int sx, int sy, void* data) {
-                if (!src || !src->buffer) {
-                    return;
-                }
-                auto* c = static_cast<CloneContext*>(data);
-                wlr_scene_buffer* clone = wlr_scene_buffer_create(c->tree, src->buffer);
-                if (!clone) {
-                    return;
-                }
+            const int orig_w = src->effective_width();
+            const int orig_h = src->effective_height();
 
-                const int orig_w = src->dst_width > 0 ? src->dst_width : src->buffer->width;
-                const int orig_h = src->dst_height > 0 ? src->dst_height : src->buffer->height;
+            clone->set_source_box(src->src_box());
+            clone->set_transform(src->transform());
+            clone->set_filter_mode(src->filter_mode());
+            if (std::to_underlying(src->transfer_function()) != 0) {
+                clone->set_transfer_function(src->transfer_function());
+            }
+            if (src->primaries()) {
+                clone->set_primaries(src->primaries());
+            }
+            if (src->color_encoding() != WLR_COLOR_ENCODING_NONE) {
+                clone->set_color_encoding(src->color_encoding());
+            }
+            if (src->color_range() != WLR_COLOR_RANGE_NONE) {
+                clone->set_color_range(src->color_range());
+            }
+            clone->set_accepts_input(false);
 
-                wlr_scene_buffer_set_source_box(clone, &src->src_box);
-                wlr_scene_buffer_set_transform(clone, src->transform);
-                wlr_scene_buffer_set_filter_mode(clone, src->filter_mode);
-                if (std::to_underlying(src->transfer_function) != 0) {
-                    wlr_scene_buffer_set_transfer_function(clone, src->transfer_function);
-                }
-                if (std::to_underlying(src->primaries) != 0) {
-                    wlr_scene_buffer_set_primaries(clone, src->primaries);
-                }
-                if (src->color_encoding != WLR_COLOR_ENCODING_NONE) {
-                    wlr_scene_buffer_set_color_encoding(clone, src->color_encoding);
-                }
-                if (src->color_range != WLR_COLOR_RANGE_NONE) {
-                    wlr_scene_buffer_set_color_range(clone, src->color_range);
-                }
-                clone->point_accepts_input = [](wlr_scene_buffer*, double*, double*) { return false; };
-
-                c->buffers->push_back(Buffer{
-                    .buffer = clone,
-                    .rel_x = sx - c->win_lx,
-                    .rel_y = sy - c->win_ly,
-                    .width = orig_w,
-                    .height = orig_h,
-                    .base_opacity = src->opacity,
-                });
-            },
-            &ctx);
+            closing->m_buffers.push_back(Buffer{
+                .buffer = clone,
+                .rel_x = sx - win_lx,
+                .rel_y = sy - win_ly,
+                .width = orig_w,
+                .height = orig_h,
+                .base_opacity = src->opacity(),
+            });
+        });
 
         if (closing->m_buffers.empty()) {
             return nullptr;
@@ -413,13 +411,22 @@ namespace frost {
 
         const int render_x = m_box.x + center_offset(m_box.width, scaled_w);
         const int render_y = m_box.y + center_offset(m_box.height, scaled_h);
-        wlr_scene_node_set_position(&m_tree->node, render_x, render_y);
+        m_tree->set_position(render_x, render_y);
 
         for (auto& cb : m_buffers) {
-            wlr_scene_buffer_set_dest_size(cb.buffer, scaled_extent(cb.width, scale), scaled_extent(cb.height, scale));
-            wlr_scene_buffer_set_opacity(cb.buffer, cb.base_opacity * opacity);
-            wlr_scene_node_set_position(&cb.buffer->node, static_cast<int>(std::round(cb.rel_x * scale)),
-                                        static_cast<int>(std::round(cb.rel_y * scale)));
+            cb.buffer->set_dest_size(scaled_extent(cb.width, scale), scaled_extent(cb.height, scale));
+            cb.buffer->set_opacity(cb.base_opacity * opacity);
+            cb.buffer->set_position(static_cast<int>(std::round(cb.rel_x * scale)),
+                                    static_cast<int>(std::round(cb.rel_y * scale)));
+        }
+
+        if (m_clip && m_content_tree) {
+            m_content_tree->set_clip(wlr_box{
+                .x = static_cast<int>(std::round(m_clip->x * scale)),
+                .y = static_cast<int>(std::round(m_clip->y * scale)),
+                .width = scaled_extent(m_clip->width, scale),
+                .height = scaled_extent(m_clip->height, scale),
+            });
         }
 
         m_border.update(scaled_w, scaled_h, m_border_width, m_border_color, opacity);
@@ -451,11 +458,11 @@ namespace frost {
             render_y = y + center_offset(box.height, scaled_h);
         }
 
-        wlr_scene_tree* tree = m_window.m_scene_tree;
-        if (tree->node.x == render_x && tree->node.y == render_y) {
+        scene::Tree* tree = m_window.m_scene_tree;
+        if (tree->x() == render_x && tree->y() == render_y) {
             return;
         }
-        wlr_scene_node_set_position(&tree->node, render_x, render_y);
+        tree->set_position(render_x, render_y);
         for (const auto& popup : m_window.m_compositor.popups()) {
             if (popup->root_tree() == tree) {
                 popup->update_position();
@@ -576,82 +583,47 @@ namespace frost {
             return;
         }
 
-        const bool clipped = m_window.has_clip();
-        if (clipped) {
-            m_window.update_clip(true);
-        }
-
         const double p = open_progress();
         const double scale = open_close_scale(p);
         const float opacity = static_cast<float>(p);
 
-        struct TransformData {
-            const wlr_surface* main_surface;
-            double scale;
-            float opacity;
-            int fallback_w;
-            int fallback_h;
-            bool clipped;
-            bool opening;
-        } data{
-            .main_surface = m_window.surface(),
-            .scale = scale,
-            .opacity = opacity,
-            .fallback_w = m_window.m_committed_width > 0 ? m_window.m_committed_width : box.width,
-            .fallback_h = m_window.m_committed_height > 0 ? m_window.m_committed_height : box.height,
-            .clipped = clipped,
-            .opening = m_opening,
-        };
+        m_window.update_clip();
 
-        wlr_scene_node_for_each_buffer(
-            &m_window.m_scene_tree->node,
-            [](wlr_scene_buffer* buffer, int, int, void* user_data) {
-                if (!buffer) {
-                    return;
-                }
-                const auto* td = static_cast<const TransformData*>(user_data);
-                wlr_scene_surface* surf = wlr_scene_surface_try_from_buffer(buffer);
-                float base_alpha = 1.0f;
-                if (surf) {
-                    if (const auto* sub = wlr_subsurface_try_from_wlr_surface(surf->surface);
-                        sub && buffer->node.parent) {
-                        wlr_scene_node_set_position(&buffer->node.parent->node,
-                                                    static_cast<int>(std::round(sub->current.x * td->scale)),
-                                                    static_cast<int>(std::round(sub->current.y * td->scale)));
-                    }
-                    if (const auto* state = wlr_alpha_modifier_v1_get_surface_state(surf->surface)) {
-                        base_alpha = static_cast<float>(state->multiplier);
-                    }
-                }
-                if (td->clipped && !td->opening) {
-                    wlr_scene_buffer_set_opacity(buffer, base_alpha);
-                    return;
-                }
+        const wlr_surface* main_surface = m_window.surface();
+        const int fallback_w = m_window.m_committed_width > 0 ? m_window.m_committed_width : box.width;
+        const int fallback_h = m_window.m_committed_height > 0 ? m_window.m_committed_height : box.height;
 
-                int orig_w = 0;
-                int orig_h = 0;
-                if (td->clipped && buffer->dst_width > 0 && buffer->dst_height > 0) {
-                    orig_w = buffer->dst_width;
-                    orig_h = buffer->dst_height;
-                } else if (surf) {
-                    orig_w = surf->surface->current.width > 0
-                                 ? surf->surface->current.width
-                                 : (surf->surface == td->main_surface ? td->fallback_w : 0);
-                    orig_h = surf->surface->current.height > 0
-                                 ? surf->surface->current.height
-                                 : (surf->surface == td->main_surface ? td->fallback_h : 0);
-                } else if (buffer->buffer) {
-                    orig_w = buffer->buffer->width;
-                    orig_h = buffer->buffer->height;
+        m_window.m_scene_tree->for_each_buffer([&](scene::Buffer* buffer, int, int) {
+            if (!buffer) {
+                return;
+            }
+            wlr_surface* surf = buffer->surface();
+            float base_alpha = 1.0f;
+            if (surf) {
+                if (const auto* sub = wlr_subsurface_try_from_wlr_surface(surf); sub && buffer->parent()) {
+                    buffer->parent()->set_position(static_cast<int>(std::round(sub->current.x * scale)),
+                                                   static_cast<int>(std::round(sub->current.y * scale)));
                 }
+                if (const auto* state = wlr_alpha_modifier_v1_get_surface_state(surf)) {
+                    base_alpha = static_cast<float>(state->multiplier);
+                }
+            }
 
-                if (orig_w > 0 && orig_h > 0) {
-                    wlr_scene_buffer_set_dest_size(buffer, scaled_extent(orig_w, td->scale),
-                                                   scaled_extent(orig_h, td->scale));
-                }
-                wlr_scene_buffer_set_opacity(buffer, base_alpha * td->opacity);
-            },
-            &data);
+            int orig_w = 0;
+            int orig_h = 0;
+            if (surf) {
+                orig_w = surf->current.width > 0 ? surf->current.width : (surf == main_surface ? fallback_w : 0);
+                orig_h = surf->current.height > 0 ? surf->current.height : (surf == main_surface ? fallback_h : 0);
+            } else if (buffer->raw_buffer()) {
+                orig_w = buffer->raw_buffer()->width;
+                orig_h = buffer->raw_buffer()->height;
+            }
+
+            if (orig_w > 0 && orig_h > 0) {
+                buffer->set_dest_size(scaled_extent(orig_w, scale), scaled_extent(orig_h, scale));
+            }
+            buffer->set_opacity(base_alpha * opacity);
+        });
 
         if (m_window.is_mapped()) {
             m_window.update_borders();

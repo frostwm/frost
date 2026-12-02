@@ -3,9 +3,18 @@
 #include "frost/wlroots.hpp"
 
 #include <algorithm>
+#include <cmath>
 #include <utility>
 
 namespace frost {
+
+    [[nodiscard]] inline bool primaries_equal(const wlr_color_primaries& a, const wlr_color_primaries& b) noexcept {
+        constexpr float eps = 1e-4f;
+        return std::abs(a.red.x - b.red.x) < eps && std::abs(a.red.y - b.red.y) < eps &&
+               std::abs(a.green.x - b.green.x) < eps && std::abs(a.green.y - b.green.y) < eps &&
+               std::abs(a.blue.x - b.blue.x) < eps && std::abs(a.blue.y - b.blue.y) < eps &&
+               std::abs(a.white.x - b.white.x) < eps && std::abs(a.white.y - b.white.y) < eps;
+    }
 
     template <typename Container, typename T>
     constexpr bool erase_unique_ptr(Container& container, const T* target) noexcept {

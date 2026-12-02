@@ -17,7 +17,7 @@ namespace frost::window {
 
     XWayland::XWayland(Compositor& compositor, wlr_xwayland_surface* surface)
         : Window(compositor, surface->title, surface->_class), m_surface(surface) {
-        attach_scene_tree(wlr_scene_tree_create(initial_parent_tree()));
+        attach_scene_tree(initial_parent_tree()->create_tree());
         surface->data = m_scene_tree;
 
         m_listeners.listen(&surface->events.associate, this, &XWayland::on_associate);
@@ -54,7 +54,7 @@ namespace frost::window {
             m_surface->data = nullptr;
         }
         if (m_scene_tree) {
-            wlr_scene_node_destroy(&m_scene_tree->node);
+            m_scene_tree->destroy();
             m_scene_tree = nullptr;
         }
     }
@@ -164,9 +164,9 @@ namespace frost::window {
     void XWayland::on_associate() {
         on_dissociate();
         if (m_surface->surface) {
-            m_subsurface_tree = wlr_scene_tree_create(m_scene_tree);
+            m_subsurface_tree = m_scene_tree->create_tree();
             if (m_subsurface_tree) {
-                wlr_scene_subsurface_tree_create(m_subsurface_tree, m_surface->surface);
+                scene::create_subsurface_tree(m_subsurface_tree, m_surface->surface);
             }
             m_surface_listeners.listen(&m_surface->surface->events.map, this, &XWayland::on_map);
             m_surface_listeners.listen(&m_surface->surface->events.unmap, this, &XWayland::on_unmap);
@@ -180,7 +180,7 @@ namespace frost::window {
     void XWayland::on_dissociate() {
         m_surface_listeners.clear();
         if (m_subsurface_tree) {
-            wlr_scene_node_destroy(&m_subsurface_tree->node);
+            m_subsurface_tree->destroy();
             m_subsurface_tree = nullptr;
         }
     }

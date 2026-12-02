@@ -7,6 +7,7 @@
 #include <chrono>
 #include <cmath>
 #include <memory>
+#include <optional>
 #include <vector>
 
 namespace frost {
@@ -87,15 +88,15 @@ namespace frost {
         ClosingWindow& operator=(ClosingWindow&&) = delete;
 
         [[nodiscard]] static std::unique_ptr<ClosingWindow>
-        capture(wlr_scene_tree* parent, const Window& window, const BorderConfig& border_cfg, double initial_progress);
+        capture(scene::Tree* parent, const Window& window, const BorderConfig& border_cfg, double initial_progress);
 
-        [[nodiscard]] wlr_scene_tree* tree() const noexcept { return m_tree; }
+        [[nodiscard]] scene::Tree* tree() const noexcept { return m_tree; }
         [[nodiscard]] bool is_floating() const noexcept { return m_is_floating; }
         bool step(TimePoint now, double slowdown) noexcept;
 
     private:
         struct Buffer {
-            wlr_scene_buffer* buffer = nullptr;
+            scene::Buffer* buffer = nullptr;
             int rel_x = 0;
             int rel_y = 0;
             int width = 0;
@@ -105,11 +106,13 @@ namespace frost {
 
         void apply_transform(double progress) noexcept;
 
-        wlr_scene_tree* m_tree = nullptr;
+        scene::Tree* m_tree = nullptr;
+        scene::Tree* m_content_tree = nullptr;
         std::vector<Buffer> m_buffers;
         Border m_border;
         std::array<float, 4> m_border_color{0.0f, 0.0f, 0.0f, 0.0f};
         wlr_box m_box{};
+        std::optional<wlr_box> m_clip;
         int m_border_width = 0;
         bool m_is_floating = false;
         Spring m_spring{1.0, {.stiffness = 1000.0, .damping_ratio = 1.0, .pos_epsilon = 0.005, .vel_epsilon = 0.05}};

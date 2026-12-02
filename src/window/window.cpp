@@ -31,17 +31,17 @@ namespace frost {
             m_ext_toplevel_handle = nullptr;
         }
         if (m_scene_tree) {
-            m_scene_tree->node.data = nullptr;
+            m_scene_tree->data = nullptr;
         }
     }
 
-    wlr_scene_tree* Window::initial_parent_tree() const noexcept {
+    scene::Tree* Window::initial_parent_tree() const noexcept {
         return m_workspace ? m_workspace->tree() : m_compositor.scene().windows();
     }
 
-    void Window::attach_scene_tree(wlr_scene_tree* tree) noexcept {
+    void Window::attach_scene_tree(scene::Tree* tree) noexcept {
         m_scene_tree = tree;
-        m_scene_tree->node.data = this;
+        m_scene_tree->data = this;
         m_border.init(m_scene_tree);
     }
 
@@ -96,7 +96,7 @@ namespace frost {
 
         if (m_fullscreen) {
             m_fullscreen = false;
-            wlr_scene_node_set_enabled(&m_scene_tree->node, true);
+            m_scene_tree->set_enabled(true);
             reparent_to_workspace();
         }
         m_maximized = false;
@@ -312,7 +312,7 @@ namespace frost {
             }
         } else {
             if (!m_slide_hidden) {
-                wlr_scene_node_set_enabled(&m_scene_tree->node, true);
+                m_scene_tree->set_enabled(true);
             }
             reparent_to_workspace();
             apply_fullscreen(false);
@@ -546,10 +546,16 @@ namespace frost {
         update_clip();
     }
 
-    void Window::update_clip(bool force) noexcept {
-        wlr_scene_node* target = clip_target();
+    void Window::update_clip() noexcept {
+        scene::Tree* target = clip_target();
         if (!target) {
             return;
+        }
+
+        const double scale = m_animation.is_opening() ? open_close_scale(m_animation.open_progress()) : 1.0;
+        const auto [gx, gy] = geometry_offset();
+        if (target != m_scene_tree) {
+            target->set_position(-static_cast<int>(std::round(gx * scale)), -static_cast<int>(std::round(gy * scale)));
         }
 
         std::optional<wlr_box> clip = layout_clip();
@@ -566,28 +572,24 @@ namespace frost {
         }
 
         if (!clip) {
-            wlr_scene_subsurface_tree_set_clip(target, nullptr);
+            target->set_clip(std::nullopt);
             return;
         }
 
-        const auto [gx, gy] = geometry_offset();
         const wlr_box surf_clip{
-            .x = clip->x + gx,
-            .y = clip->y + gy,
-            .width = clip->width,
-            .height = clip->height,
+            .x = static_cast<int>(std::round((clip->x + gx) * scale)),
+            .y = static_cast<int>(std::round((clip->y + gy) * scale)),
+            .width = scaled_extent(clip->width, scale),
+            .height = scaled_extent(clip->height, scale),
         };
-        if (force) {
-            wlr_scene_subsurface_tree_set_clip(target, nullptr);
-        }
-        wlr_scene_subsurface_tree_set_clip(target, &surf_clip);
+        target->set_clip(surf_clip);
     }
 
     void Window::set_slide_clip(const wlr_box& output_box, int ws_offset_x) noexcept {
         if (!is_mapped() || !m_scene_tree || output_box.width <= 0 || output_box.height <= 0) {
             return;
         }
-        if (!m_scene_tree->node.enabled && !m_slide_hidden) {
+        if (!m_scene_tree->enabled() && !m_slide_hidden) {
             return;
         }
 
@@ -627,14 +629,14 @@ namespace frost {
             !wlr_box_intersection(&visible, &outer, &local_clip)) {
             m_slide_clip = local_clip;
             m_slide_hidden = true;
-            wlr_scene_node_set_enabled(&m_scene_tree->node, false);
+            m_scene_tree->set_enabled(false);
             return;
         }
 
         m_slide_clip = local_clip;
         if (m_slide_hidden) {
             m_slide_hidden = false;
-            wlr_scene_node_set_enabled(&m_scene_tree->node, true);
+            m_scene_tree->set_enabled(true);
         }
         update_clip();
         update_borders();
@@ -649,7 +651,7 @@ namespace frost {
         if (m_slide_hidden) {
             m_slide_hidden = false;
             if (m_scene_tree) {
-                wlr_scene_node_set_enabled(&m_scene_tree->node, true);
+                m_scene_tree->set_enabled(true);
             }
         }
         update_borders();
@@ -774,8 +776,8 @@ namespace frost {
     }
 
     void Window::reparent_to_workspace() noexcept {
-        wlr_scene_tree* target = m_workspace ? m_workspace->tree() : m_compositor.scene().windows();
-        wlr_scene_node_reparent(&m_scene_tree->node, target);
+        scene::Tree* target = m_workspace ? m_workspace->tree() : m_compositor.scene().windows();
+        m_scene_tree->reparent(target);
     }
 
     wlr_ext_foreign_toplevel_handle_v1_state Window::foreign_toplevel_state() const noexcept {

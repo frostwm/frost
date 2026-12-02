@@ -28,16 +28,16 @@ namespace frost {
             if (!toplevel || !toplevel->base || !toplevel->base->data) {
                 return nullptr;
             }
-            auto* tree = static_cast<wlr_scene_tree*>(toplevel->base->data);
-            return static_cast<Window*>(tree->node.data);
+            auto* tree = static_cast<scene::Tree*>(toplevel->base->data);
+            return static_cast<Window*>(tree->data);
         }
 
         [[nodiscard]] static Window* try_from(wlr_xwayland_surface* xsurface) noexcept {
             if (!xsurface || xsurface->override_redirect || !xsurface->data) {
                 return nullptr;
             }
-            auto* tree = static_cast<wlr_scene_tree*>(xsurface->data);
-            return static_cast<Window*>(tree->node.data);
+            auto* tree = static_cast<scene::Tree*>(xsurface->data);
+            return static_cast<Window*>(tree->data);
         }
 
         [[nodiscard]] static Window* try_from(wlr_surface* surface) noexcept {
@@ -57,7 +57,7 @@ namespace frost {
             return nullptr;
         }
 
-        [[nodiscard]] wlr_scene_tree* scene_tree() const noexcept { return m_scene_tree; }
+        [[nodiscard]] scene::Tree* scene_tree() const noexcept { return m_scene_tree; }
         [[nodiscard]] virtual wlr_surface* surface() const noexcept = 0;
         [[nodiscard]] virtual wlr_xwayland_surface* xwayland_surface() const noexcept { return nullptr; }
         [[nodiscard]] std::string_view title() const noexcept { return m_title; }
@@ -137,8 +137,8 @@ namespace frost {
 
         Window(Compositor& compositor, const char* title, const char* app_id);
 
-        [[nodiscard]] wlr_scene_tree* initial_parent_tree() const noexcept;
-        void attach_scene_tree(wlr_scene_tree* tree) noexcept;
+        [[nodiscard]] scene::Tree* initial_parent_tree() const noexcept;
+        void attach_scene_tree(scene::Tree* tree) noexcept;
         static void clamp_size(int& w, int& h, int min_w, int min_h, int max_w, int max_h) noexcept;
         void on_map();
         void on_unmap();
@@ -147,15 +147,13 @@ namespace frost {
         void on_destroy();
         void on_set_parent();
         void on_modal_changed();
-        void update_clip(bool force = false) noexcept;
+        void update_clip() noexcept;
         void update_title(const char* title);
         void update_app_id(const char* app_id);
 
         [[nodiscard]] virtual std::pair<int, int> preferred_size() const noexcept = 0;
         [[nodiscard]] virtual std::pair<int, int> geometry_offset() const noexcept { return {0, 0}; }
-        [[nodiscard]] virtual wlr_scene_node* clip_target() const noexcept {
-            return m_scene_tree ? &m_scene_tree->node : nullptr;
-        }
+        [[nodiscard]] virtual scene::Tree* clip_target() const noexcept { return m_scene_tree; }
         virtual void apply_activated(bool activated) noexcept = 0;
         virtual void apply_fullscreen(bool fullscreen) noexcept = 0;
         virtual void apply_maximized(bool /*maximized*/) noexcept {}
@@ -174,7 +172,7 @@ namespace frost {
 
         Compositor& m_compositor;
         WindowAnimation m_animation;
-        wlr_scene_tree* m_scene_tree = nullptr;
+        scene::Tree* m_scene_tree = nullptr;
         bool m_maximized = false;
         bool m_fullscreen = false;
         bool m_floating = false;
@@ -186,10 +184,10 @@ namespace frost {
         Workspace* m_workspace = nullptr;
 
     private:
+        friend class ClosingWindow;
         friend class WindowAnimation;
 
         [[nodiscard]] std::optional<wlr_box> layout_clip() const noexcept;
-        [[nodiscard]] bool has_clip() const noexcept { return layout_clip().has_value() || m_slide_clip.has_value(); }
         void clear_layout_clip() noexcept;
         void restore_floating_box() noexcept;
         void save_floating_box() noexcept;

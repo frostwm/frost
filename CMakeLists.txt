@@ -21,7 +21,7 @@ FetchContent_MakeAvailable(ckdl)
 find_package(nlohmann_json 3.12 REQUIRED)
 
 find_package(PkgConfig REQUIRED)
-pkg_check_modules(DEPS REQUIRED IMPORTED_TARGET wlroots-0.20 wayland-server xkbcommon libinput xcb pixman-1 libcanberra pangocairo)
+pkg_check_modules(DEPS REQUIRED IMPORTED_TARGET wlroots-0.20 wayland-server xkbcommon libinput xcb pixman-1 libcanberra pangocairo egl glesv2 libdrm)
 
 find_program(WAYLAND_SCANNER NAMES wayland-scanner REQUIRED)
 set(GEN_PROTO_DIR "${CMAKE_CURRENT_BINARY_DIR}/protocols")
@@ -49,6 +49,16 @@ add_executable(frost
         src/bell.cpp
         src/ui/render.cpp
         src/ui/dialog.cpp
+        src/render/egl.cpp
+        src/render/formats.cpp
+        src/render/color.cpp
+        src/render/shader.cpp
+        src/render/texture.cpp
+        src/render/pass.cpp
+        src/render/renderer.cpp
+        src/scene/graph.cpp
+        src/scene/surface.cpp
+        src/scene/output.cpp
         src/scene.cpp
         src/output/output.cpp
         src/output/manager.cpp

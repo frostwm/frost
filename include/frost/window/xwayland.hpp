@@ -21,9 +21,7 @@ namespace frost::window {
 
     protected:
         [[nodiscard]] std::pair<int, int> preferred_size() const noexcept override;
-        [[nodiscard]] wlr_scene_node* clip_target() const noexcept override {
-            return m_subsurface_tree ? &m_subsurface_tree->node : nullptr;
-        }
+        [[nodiscard]] scene::Tree* clip_target() const noexcept override { return m_subsurface_tree; }
         void apply_activated(bool activated) noexcept override;
         void apply_fullscreen(bool fullscreen) noexcept override;
         void apply_maximized(bool maximized) noexcept override;
@@ -49,7 +47,7 @@ namespace frost::window {
         void on_set_override_redirect();
 
         wlr_xwayland_surface* m_surface = nullptr;
-        wlr_scene_tree* m_subsurface_tree = nullptr;
+        scene::Tree* m_subsurface_tree = nullptr;
         bool m_hints_urgent = false;
 
         ListenerGroup m_listeners;

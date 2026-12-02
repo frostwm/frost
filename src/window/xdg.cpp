@@ -17,7 +17,7 @@ namespace frost::window {
 
     Xdg::Xdg(Compositor& compositor, wlr_xdg_toplevel* toplevel)
         : Window(compositor, toplevel->title, toplevel->app_id), m_toplevel(toplevel) {
-        attach_scene_tree(wlr_scene_xdg_surface_create(initial_parent_tree(), toplevel->base));
+        attach_scene_tree(scene::create_xdg_surface(initial_parent_tree(), toplevel->base, &m_subsurface_tree));
         toplevel->base->data = m_scene_tree;
 
         m_listeners.listen(&toplevel->base->surface->events.map, this, &Xdg::on_map);
