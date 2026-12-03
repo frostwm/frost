@@ -50,6 +50,36 @@ namespace frost::scene {
             }
         }
 
+        [[nodiscard]] bool point_in_rounded_box(const wlr_box& box, float radius, float power, double px,
+                                                double py) noexcept {
+            if (!wlr_box_contains_point(&box, px, py)) {
+                return false;
+            }
+            if (radius <= 0.0f) {
+                return true;
+            }
+            const double hw = static_cast<double>(box.width) * 0.5;
+            const double hh = static_cast<double>(box.height) * 0.5;
+            const double r = std::min({static_cast<double>(radius), hw, hh});
+            const double cx = static_cast<double>(box.x) + hw;
+            const double cy = static_cast<double>(box.y) + hh;
+            const double dx = std::max(0.0, std::abs(px - cx) - (hw - r));
+            const double dy = std::max(0.0, std::abs(py - cy) - (hh - r));
+            if (dx <= 0.0 || dy <= 0.0) {
+                return true;
+            }
+            if (std::abs(power - 2.0f) < 1e-3f) {
+                return ((dx * dx) + (dy * dy)) <= (r * r);
+            }
+            const double p = static_cast<double>(std::clamp(power, 1.0f, 10.0f));
+            return (std::pow(dx / r, p) + std::pow(dy / r, p)) <= 1.0;
+        }
+
+        [[nodiscard]] bool round_clips_equal(const RoundClip& a, const RoundClip& b) noexcept {
+            return wlr_box_equal(&a.box, &b.box) && std::abs(a.radius - b.radius) < 1e-3f &&
+                   std::abs(a.power - b.power) < 1e-3f && a.border_overlap == b.border_overlap;
+        }
+
     }
 
     Node::Node(NodeType type, Scene* scene, Tree* parent) noexcept : m_type(type), m_scene(scene), m_parent(parent) {
@@ -117,6 +147,57 @@ namespace frost::scene {
         int ox = 0;
         int oy = 0;
         if (!coords(ox, oy)) {
+            return;
+        }
+
+        if (m_type == NodeType::Rect) {
+            const auto* r = static_cast<const Rect*>(this);
+            if (r->width() <= 0 || r->height() <= 0) {
+                return;
+            }
+            wlr_box outer{.x = ox, .y = oy, .width = r->width(), .height = r->height()};
+            if (r->clip()) {
+                wlr_box c = *r->clip();
+                c.x += ox;
+                c.y += oy;
+                if (!wlr_box_intersection(&outer, &outer, &c)) {
+                    return;
+                }
+            }
+            const int bw = r->border_width();
+            if (bw > 0) {
+                const int inner_w = r->width() - (2 * bw);
+                const int inner_h = r->height() - (2 * bw);
+                const int edge =
+                    bw + ((r->corner_radius() > 0.0f) ? (static_cast<int>(std::ceil(r->corner_radius())) + 1) : 0);
+                if (inner_w > 2 && inner_h > 2 && (2 * edge) < r->width() && (2 * edge) < r->height()) {
+                    const auto damage_part = [&](const wlr_box& part) noexcept {
+                        wlr_box clipped{};
+                        if (wlr_box_intersection(&clipped, &part, &outer)) {
+                            m_scene->damage_box(clipped);
+                        }
+                    };
+                    const int mid_y = oy + bw;
+                    damage_part({.x = ox, .y = oy, .width = r->width(), .height = bw});
+                    damage_part({.x = ox, .y = oy + r->height() - bw, .width = r->width(), .height = bw});
+                    damage_part({.x = ox, .y = mid_y, .width = bw, .height = inner_h});
+                    damage_part({.x = ox + r->width() - bw, .y = mid_y, .width = bw, .height = inner_h});
+                    if (edge > bw) {
+                        const int csize = edge - bw;
+                        damage_part({.x = ox + bw, .y = mid_y, .width = csize, .height = csize});
+                        damage_part({.x = ox + r->width() - edge, .y = mid_y, .width = csize, .height = csize});
+                        damage_part({.x = ox + bw, .y = oy + r->height() - edge, .width = csize, .height = csize});
+                        damage_part({
+                            .x = ox + r->width() - edge,
+                            .y = oy + r->height() - edge,
+                            .width = csize,
+                            .height = csize,
+                        });
+                    }
+                    return;
+                }
+            }
+            m_scene->damage_box(outer);
             return;
         }
 
@@ -245,6 +326,22 @@ namespace frost::scene {
         }
     }
 
+    void Tree::set_round_clip(const std::optional<RoundClip>& clip) noexcept {
+        std::optional<RoundClip> normalized;
+        if (clip && clip->radius > 0.0f && clip->box.width > 0 && clip->box.height > 0) {
+            normalized = *clip;
+            normalized->power = std::clamp(normalized->power, 1.0f, 10.0f);
+        }
+        if (m_round_clip.has_value() == normalized.has_value() &&
+            (!m_round_clip || round_clips_equal(*m_round_clip, *normalized))) {
+            return;
+        }
+        m_round_clip = normalized;
+        if (m_enabled) {
+            damage();
+        }
+    }
+
     void Tree::set_attachment(std::unique_ptr<TreeAttachment> attachment) noexcept {
         m_attachment = std::move(attachment);
     }
@@ -269,11 +366,19 @@ namespace frost::scene {
         }
         std::optional<wlr_box> inherited_clip;
         for (const Tree* p = m_parent; p; p = p->parent()) {
-            if (p->clip()) {
-                int px = 0;
-                int py = 0;
-                if (p->coords(px, py) && !intersect_clip_box(inherited_clip, *p->clip(), px, py, inherited_clip)) {
+            int px = 0;
+            int py = 0;
+            if ((p->clip() || p->round_clip()) && p->coords(px, py)) {
+                if (p->clip() && !intersect_clip_box(inherited_clip, *p->clip(), px, py, inherited_clip)) {
                     return nullptr;
+                }
+                if (p->round_clip() && p->round_clip()->radius > 0.0f) {
+                    wlr_box rbox = p->round_clip()->box;
+                    rbox.x += px;
+                    rbox.y += py;
+                    if (!point_in_rounded_box(rbox, p->round_clip()->radius, p->round_clip()->power, lx, ly)) {
+                        return nullptr;
+                    }
                 }
             }
         }
@@ -289,6 +394,15 @@ namespace frost::scene {
 
         if (eff_clip && !wlr_box_contains_point(&*eff_clip, lx, ly)) {
             return nullptr;
+        }
+
+        if (m_round_clip && m_round_clip->radius > 0.0f) {
+            wlr_box rbox = m_round_clip->box;
+            rbox.x += origin_x;
+            rbox.y += origin_y;
+            if (!point_in_rounded_box(rbox, m_round_clip->radius, m_round_clip->power, lx, ly)) {
+                return nullptr;
+            }
         }
 
         for (auto it = m_children.rbegin(); it != m_children.rend(); ++it) {
@@ -309,15 +423,41 @@ namespace frost::scene {
                 }
                 const auto* r = static_cast<const Rect*>(child);
                 const wlr_box box{.x = cx, .y = cy, .width = r->width(), .height = r->height()};
-                if (wlr_box_contains_point(&box, lx, ly)) {
-                    if (sx) {
-                        *sx = lx - cx;
-                    }
-                    if (sy) {
-                        *sy = ly - cy;
-                    }
-                    return child;
+                if (!wlr_box_contains_point(&box, lx, ly)) {
+                    continue;
                 }
+                if (r->clip()) {
+                    wlr_box c = *r->clip();
+                    c.x += cx;
+                    c.y += cy;
+                    if (!wlr_box_contains_point(&c, lx, ly)) {
+                        continue;
+                    }
+                }
+                if (const int bw = r->border_width(); bw > 0) {
+                    const float in_r = r->corner_radius();
+                    const float power = r->corner_power();
+                    const float out_r = (in_r > 0.0f) ? (in_r + static_cast<float>(bw)) : 0.0f;
+                    if (!point_in_rounded_box(box, out_r, power, lx, ly)) {
+                        continue;
+                    }
+                    const wlr_box inner{
+                        .x = cx + bw,
+                        .y = cy + bw,
+                        .width = std::max(0, r->width() - (2 * bw)),
+                        .height = std::max(0, r->height() - (2 * bw)),
+                    };
+                    if (inner.width > 0 && inner.height > 0 && point_in_rounded_box(inner, in_r, power, lx, ly)) {
+                        continue;
+                    }
+                }
+                if (sx) {
+                    *sx = lx - cx;
+                }
+                if (sy) {
+                    *sy = ly - cy;
+                }
+                return child;
             } else if (child->type() == NodeType::Buffer) {
                 const auto* b = static_cast<const Buffer*>(child);
                 if (!b->accepts_input() || !b->raw_buffer() || b->opacity() <= 0.0f) {
@@ -392,6 +532,37 @@ namespace frost::scene {
             return;
         }
         m_color = color;
+        if (m_enabled) {
+            damage();
+        }
+    }
+
+    void Rect::set_border(int border_width, float inner_radius, float power) noexcept {
+        const int bw = std::max(0, border_width);
+        const float r = std::max(0.0f, inner_radius);
+        const float p = std::clamp(power, 1.0f, 10.0f);
+        if (m_border_width == bw && std::abs(m_corner_radius - r) < 1e-3f && std::abs(m_corner_power - p) < 1e-3f) {
+            return;
+        }
+        if (m_enabled) {
+            damage();
+        }
+        m_border_width = bw;
+        m_corner_radius = r;
+        m_corner_power = p;
+        if (m_enabled) {
+            damage();
+        }
+    }
+
+    void Rect::set_clip(const std::optional<wlr_box>& clip) noexcept {
+        if (m_clip.has_value() == clip.has_value() && (!m_clip || wlr_box_equal(&*m_clip, &*clip))) {
+            return;
+        }
+        if (m_enabled) {
+            damage();
+        }
+        m_clip = clip;
         if (m_enabled) {
             damage();
         }

@@ -112,6 +112,9 @@ namespace frost {
         m_urgent = false;
         cancel_bell_timer();
         m_border.hide();
+        if (auto* target = clip_target()) {
+            target->set_round_clip(std::nullopt);
+        }
 
         log_debug("window unmapped: '{}' [{}]", m_title, m_app_id);
         m_compositor.unmap_window(this);
@@ -484,28 +487,69 @@ namespace frost {
         return m_activated ? cfg.active_color : cfg.inactive_color;
     }
 
+    bool Window::is_smart_borderless() const noexcept {
+        return m_compositor.config().layout().gaps.smart &&
+               (m_maximized || (is_tiled() && (!m_workspace || m_workspace->is_solitary())));
+    }
+
     bool Window::has_visible_borders() const noexcept {
         if (m_fullscreen || is_pending_center() || (is_pending_move() && !m_border.is_enabled())) {
             return false;
         }
-        const auto& layout_cfg = m_compositor.config().layout();
-        const auto& border_cfg = layout_cfg.border;
-        if (border_cfg.width <= 0) {
+        const auto& border_cfg = m_compositor.config().layout().border;
+        if (border_cfg.width <= 0 || border_color(border_cfg)[3] <= 0.0f) {
             return false;
         }
-        const auto& color = border_color(border_cfg);
-        if (color[3] <= 0.0f) {
-            return false;
+        return !is_smart_borderless();
+    }
+
+    int Window::corner_radius() const noexcept {
+        if (m_fullscreen || is_smart_borderless()) {
+            return 0;
         }
-        if (layout_cfg.gaps.smart && (m_maximized || (is_tiled() && (!m_workspace || m_workspace->is_solitary())))) {
-            return false;
+        return std::max(0, m_compositor.config().decoration().rounding.radius);
+    }
+
+    float Window::corner_power() const noexcept {
+        return m_compositor.config().decoration().rounding.power;
+    }
+
+    void Window::update_round_clip() noexcept {
+        scene::Tree* target = clip_target();
+        if (!target) {
+            return;
         }
-        return true;
+        const int radius = corner_radius();
+        if (!is_mapped() || radius <= 0) {
+            target->set_round_clip(std::nullopt);
+            return;
+        }
+        const wlr_box box = visible_box();
+        if (box.width <= 0 || box.height <= 0) {
+            target->set_round_clip(std::nullopt);
+            return;
+        }
+        const double scale = m_animation.is_opening() ? open_close_scale(m_animation.open_progress()) : 1.0;
+        const auto [gx, gy] = geometry_offset();
+        const auto& border_cfg = m_compositor.config().layout().border;
+        target->set_round_clip(scene::RoundClip{
+            .box =
+                {
+                    .x = static_cast<int>(std::round(gx * scale)),
+                    .y = static_cast<int>(std::round(gy * scale)),
+                    .width = scaled_extent(box.width, scale),
+                    .height = scaled_extent(box.height, scale),
+                },
+            .radius = static_cast<float>(radius * scale),
+            .power = corner_power(),
+            .border_overlap = has_visible_borders() && border_color(border_cfg)[3] >= 1.0f,
+        });
     }
 
     void Window::update_borders() noexcept {
         if (!is_mapped()) {
             m_border.hide();
+            update_round_clip();
             return;
         }
         if (!m_fullscreen && (is_pending_center() || (is_pending_move() && !m_border.is_enabled()))) {
@@ -516,6 +560,8 @@ namespace frost {
         m_border_width = box.width;
         m_border_height = box.height;
 
+        update_round_clip();
+
         if (!has_visible_borders()) {
             m_border.hide();
             return;
@@ -525,9 +571,10 @@ namespace frost {
         const double scale = open_close_scale(p);
         const auto& border_cfg = m_compositor.config().layout().border;
         const auto& color = border_color(border_cfg);
+        const float radius = static_cast<float>(corner_radius() * scale);
 
         m_border.update(scaled_extent(m_border_width, scale), scaled_extent(m_border_height, scale), border_cfg.width,
-                        color, static_cast<float>(p), m_slide_clip ? &*m_slide_clip : nullptr);
+                        color, static_cast<float>(p), radius, corner_power(), m_slide_clip ? &*m_slide_clip : nullptr);
     }
 
     std::optional<wlr_box> Window::layout_clip() const noexcept {
@@ -573,6 +620,7 @@ namespace frost {
 
         if (!clip) {
             target->set_clip(std::nullopt);
+            update_round_clip();
             return;
         }
 
@@ -583,6 +631,7 @@ namespace frost {
             .height = scaled_extent(clip->height, scale),
         };
         target->set_clip(surf_clip);
+        update_round_clip();
     }
 
     void Window::set_slide_clip(const wlr_box& output_box, int ws_offset_x) noexcept {

@@ -205,6 +205,7 @@ namespace frost::render {
                 glUniform1i(prog.u_has_color_matrix, 0);
                 glUniform1f(prog.u_luminance_mult, 1.0f);
                 glUniform1i(prog.u_encode_output, 0);
+                glUniform1f(prog.u_round_radius, 0.0f);
 
                 glActiveTexture(GL_TEXTURE0);
                 glBindTexture(tex->target, tex->tex);

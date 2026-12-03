@@ -70,6 +70,13 @@ layout {
     }
 }
 
+decoration {
+    rounding {
+        radius 8
+        power 2.0
+    }
+}
+
 animations {
     // off
     // slowdown 1.0

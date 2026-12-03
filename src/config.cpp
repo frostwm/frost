@@ -164,6 +164,15 @@ namespace frost {
             }
         }
 
+        bool parse_float(const kdl::Node& node, float& out, double min, double max) {
+            double val = 0.0;
+            if (parse_double(node, val, min, max)) {
+                out = static_cast<float>(val);
+                return true;
+            }
+            return false;
+        }
+
         std::optional<std::string> parse_string(const kdl::Node& node) {
             std::string_view name = node_name(node);
             const auto& args = node.args();
@@ -593,10 +602,7 @@ namespace frost {
                 } else if (iequals(name, "mode")) {
                     parse_output_mode(child, cfg.mode);
                 } else if (iequals(name, "scale")) {
-                    double scale = 1.0;
-                    if (parse_double(child, scale, 0.1, 10.0)) {
-                        cfg.scale = static_cast<float>(scale);
-                    }
+                    parse_float(child, cfg.scale, 0.1, 10.0);
                 } else if (iequals(name, "transform")) {
                     parse_enum(child, output_transform_table, cfg.transform, "output transform");
                 } else if (iequals(name, "position")) {
@@ -734,6 +740,30 @@ namespace frost {
                     parse_border(layout.border, child);
                 } else {
                     log_error("unknown section '{}' in layout config", name);
+                }
+            }
+        }
+
+        void parse_rounding(RoundingConfig& rounding, const kdl::Node& rounding_node) {
+            for (const auto& child : rounding_node.children()) {
+                std::string_view name = node_name(child);
+                if (iequals(name, "radius")) {
+                    parse_int(child, rounding.radius);
+                } else if (iequals(name, "power")) {
+                    parse_float(child, rounding.power, 1.0, 10.0);
+                } else {
+                    log_error("unknown setting '{}' in rounding config", name);
+                }
+            }
+        }
+
+        void parse_decoration(DecorationConfig& decoration, const kdl::Node& decoration_node) {
+            for (const auto& child : decoration_node.children()) {
+                std::string_view name = node_name(child);
+                if (iequals(name, "rounding")) {
+                    parse_rounding(decoration.rounding, child);
+                } else {
+                    log_error("unknown section '{}' in decoration config", name);
                 }
             }
         }
@@ -976,6 +1006,7 @@ namespace frost {
         GesturesConfig gestures;
         CursorConfig cursor;
         LayoutConfig layout;
+        DecorationConfig decoration;
         AnimationConfig animations;
         std::vector<EnvironmentVariable> environment;
         std::vector<Action> autostart;
@@ -995,6 +1026,8 @@ namespace frost {
                 parse_cursor(cursor, node);
             } else if (iequals(name, "layout")) {
                 parse_layout(layout, node);
+            } else if (iequals(name, "decoration")) {
+                parse_decoration(decoration, node);
             } else if (iequals(name, "animations")) {
                 parse_animations(animations, node);
             } else if (iequals(name, "environment")) {
@@ -1014,6 +1047,7 @@ namespace frost {
         m_gestures = gestures;
         m_cursor = std::move(cursor);
         m_layout = layout;
+        m_decoration = decoration;
         m_animations = animations;
         m_environment = std::move(environment);
         m_autostart = std::move(autostart);

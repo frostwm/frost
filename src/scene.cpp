@@ -7,15 +7,14 @@ namespace frost {
 
     void Border::init(scene::Tree* parent) noexcept {
         static constexpr std::array<float, 4> transparent{0.0f, 0.0f, 0.0f, 0.0f};
-        for (auto& rect : m_rects) {
-            rect = parent->create_rect(0, 0, transparent);
-            rect->set_enabled(false);
-        }
+        m_rect = parent->create_rect(0, 0, transparent);
+        m_rect->set_enabled(false);
     }
 
-    void Border::update(int w, int h, int bw, const std::array<float, 4>& color, float opacity,
-                        const wlr_box* clip) noexcept {
-        if (!m_rects[0]) {
+    void Border::update(int w, int h, int bw, const std::array<float, 4>& color, float opacity, float corner_radius,
+                        float corner_power, const wlr_box* clip) noexcept {
+        if (!m_rect || bw <= 0 || w <= 0 || h <= 0 || (color[3] * opacity) <= 0.0f) {
+            hide();
             return;
         }
         const std::array<float, 4> c{
@@ -25,31 +24,34 @@ namespace frost {
             color[3] * opacity,
         };
 
-        const auto boxes = std::to_array<wlr_box>({
-            {.x = -bw, .y = -bw, .width = w + (2 * bw), .height = bw},
-            {.x = -bw, .y = h, .width = w + (2 * bw), .height = bw},
-            {.x = -bw, .y = 0, .width = bw, .height = h},
-            {.x = w, .y = 0, .width = bw, .height = h},
-        });
-
-        for (size_t i = 0; i < m_rects.size(); ++i) {
-            wlr_box r = boxes[i];
-            if (clip && !wlr_box_intersection(&r, &r, clip)) {
-                m_rects[i]->set_enabled(false);
-                continue;
+        const wlr_box outer{.x = -bw, .y = -bw, .width = w + (2 * bw), .height = h + (2 * bw)};
+        std::optional<wlr_box> local_clip;
+        if (clip) {
+            wlr_box vis{};
+            if (!wlr_box_intersection(&vis, &outer, clip)) {
+                hide();
+                return;
             }
-            m_rects[i]->set_position(r.x, r.y);
-            m_rects[i]->set_size(r.width, r.height);
-            m_rects[i]->set_color(c);
-            m_rects[i]->set_enabled(true);
+            local_clip = wlr_box{
+                .x = vis.x + bw,
+                .y = vis.y + bw,
+                .width = vis.width,
+                .height = vis.height,
+            };
         }
+
+        m_rect->set_position(outer.x, outer.y);
+        m_rect->set_size(outer.width, outer.height);
+        m_rect->set_border(bw, corner_radius, corner_power);
+        m_rect->set_clip(local_clip);
+        m_rect->set_color(c);
+        m_rect->raise_to_top();
+        m_rect->set_enabled(true);
     }
 
     void Border::hide() noexcept {
-        for (auto* rect : m_rects) {
-            if (rect) {
-                rect->set_enabled(false);
-            }
+        if (m_rect) {
+            m_rect->set_enabled(false);
         }
     }
 

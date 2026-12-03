@@ -34,6 +34,13 @@ namespace frost::scene {
         }
     };
 
+    struct RoundClip {
+        wlr_box box{};
+        float radius = 0.0f;
+        float power = 2.0f;
+        bool border_overlap = false;
+    };
+
     enum class NodeType : uint8_t {
         Tree,
         Rect,
@@ -109,8 +116,10 @@ namespace frost::scene {
 
         [[nodiscard]] std::span<Node* const> children() const noexcept { return m_children; }
         [[nodiscard]] const std::optional<wlr_box>& clip() const noexcept { return m_clip; }
+        [[nodiscard]] const std::optional<RoundClip>& round_clip() const noexcept { return m_round_clip; }
 
         void set_clip(const std::optional<wlr_box>& clip) noexcept;
+        void set_round_clip(const std::optional<RoundClip>& clip) noexcept;
         void set_attachment(std::unique_ptr<TreeAttachment> attachment) noexcept;
         void destroy_children() noexcept;
 
@@ -141,6 +150,7 @@ namespace frost::scene {
 
         std::vector<Node*> m_children;
         std::optional<wlr_box> m_clip;
+        std::optional<RoundClip> m_round_clip;
         std::unique_ptr<TreeAttachment> m_attachment;
 
         friend class Node;
@@ -159,14 +169,24 @@ namespace frost::scene {
         [[nodiscard]] int width() const noexcept { return m_width; }
         [[nodiscard]] int height() const noexcept { return m_height; }
         [[nodiscard]] const std::array<float, 4>& color() const noexcept { return m_color; }
+        [[nodiscard]] int border_width() const noexcept { return m_border_width; }
+        [[nodiscard]] float corner_radius() const noexcept { return m_corner_radius; }
+        [[nodiscard]] float corner_power() const noexcept { return m_corner_power; }
+        [[nodiscard]] const std::optional<wlr_box>& clip() const noexcept { return m_clip; }
 
         void set_size(int w, int h) noexcept;
         void set_color(const std::array<float, 4>& color) noexcept;
+        void set_border(int border_width, float inner_radius, float power = 2.0f) noexcept;
+        void set_clip(const std::optional<wlr_box>& clip) noexcept;
 
     private:
         int m_width = 0;
         int m_height = 0;
         std::array<float, 4> m_color{0.0f, 0.0f, 0.0f, 0.0f};
+        int m_border_width = 0;
+        float m_corner_radius = 0.0f;
+        float m_corner_power = 2.0f;
+        std::optional<wlr_box> m_clip;
     };
 
     class Buffer final : public Node {

@@ -329,6 +329,8 @@ namespace frost {
         }
 
         closing->m_box = box;
+        closing->m_corner_radius = window.corner_radius();
+        closing->m_corner_power = window.corner_power();
         closing->m_is_floating = window.is_floating();
 
         window.scene_tree()->for_each_buffer([&](scene::Buffer* src, int sx, int sy) {
@@ -429,7 +431,21 @@ namespace frost {
             });
         }
 
-        m_border.update(scaled_w, scaled_h, m_border_width, m_border_color, opacity);
+        const float radius = static_cast<float>(m_corner_radius * scale);
+        if (m_content_tree) {
+            if (radius > 0.0f) {
+                m_content_tree->set_round_clip(scene::RoundClip{
+                    .box = {.x = 0, .y = 0, .width = scaled_w, .height = scaled_h},
+                    .radius = radius,
+                    .power = m_corner_power,
+                    .border_overlap = m_border_width > 0 && m_border_color[3] >= 1.0f,
+                });
+            } else {
+                m_content_tree->set_round_clip(std::nullopt);
+            }
+        }
+
+        m_border.update(scaled_w, scaled_h, m_border_width, m_border_color, opacity, radius, m_corner_power);
     }
 
     void WindowAnimation::start_open() noexcept {

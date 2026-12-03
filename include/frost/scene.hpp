@@ -4,7 +4,6 @@
 #include "frost/scene/graph.hpp"
 #include "frost/wlroots.hpp"
 
-#include <algorithm>
 #include <array>
 #include <memory>
 #include <span>
@@ -19,14 +18,12 @@ namespace frost {
     public:
         void init(scene::Tree* parent) noexcept;
         void update(int w, int h, int bw, const std::array<float, 4>& color, float opacity = 1.0f,
-                    const wlr_box* clip = nullptr) noexcept;
+                    float corner_radius = 0.0f, float corner_power = 2.0f, const wlr_box* clip = nullptr) noexcept;
         void hide() noexcept;
-        [[nodiscard]] bool is_enabled() const noexcept {
-            return std::ranges::any_of(m_rects, [](const auto* r) { return r && r->enabled(); });
-        }
+        [[nodiscard]] bool is_enabled() const noexcept { return m_rect && m_rect->enabled(); }
 
     private:
-        std::array<scene::Rect*, 4> m_rects{};
+        scene::Rect* m_rect = nullptr;
     };
 
     class Scene {

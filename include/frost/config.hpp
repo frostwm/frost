@@ -104,6 +104,15 @@ namespace frost {
         BorderConfig border{};
     };
 
+    struct RoundingConfig {
+        int32_t radius = 0;
+        float power = 2.0f;
+    };
+
+    struct DecorationConfig {
+        RoundingConfig rounding{};
+    };
+
     struct AnimationConfig {
         bool enabled = true;
         double slowdown = 1.0;
@@ -183,6 +192,7 @@ namespace frost {
         [[nodiscard]] const GesturesConfig& gestures() const noexcept { return m_gestures; }
         [[nodiscard]] const CursorConfig& cursor() const noexcept { return m_cursor; }
         [[nodiscard]] const LayoutConfig& layout() const noexcept { return m_layout; }
+        [[nodiscard]] const DecorationConfig& decoration() const noexcept { return m_decoration; }
         [[nodiscard]] const AnimationConfig& animations() const noexcept { return m_animations; }
         [[nodiscard]] std::span<const EnvironmentVariable> environment() const noexcept { return m_environment; }
         [[nodiscard]] std::span<const Action> autostart() const noexcept { return m_autostart; }
@@ -215,6 +225,7 @@ namespace frost {
         GesturesConfig m_gestures;
         CursorConfig m_cursor;
         LayoutConfig m_layout;
+        DecorationConfig m_decoration;
         AnimationConfig m_animations;
         std::vector<EnvironmentVariable> m_environment;
         std::vector<Action> m_autostart;

@@ -10,6 +10,23 @@ namespace frost::render {
         GLuint program = 0;
         GLint u_proj = -1;
         GLint u_color = -1;
+        GLint u_round_center = -1;
+        GLint u_round_half = -1;
+        GLint u_round_radius = -1;
+        GLint u_round_power = -1;
+    };
+
+    struct BorderProgram {
+        GLuint program = 0;
+        GLint u_proj = -1;
+        GLint u_color = -1;
+        GLint u_outer_center = -1;
+        GLint u_outer_half = -1;
+        GLint u_outer_radius = -1;
+        GLint u_inner_center = -1;
+        GLint u_inner_half = -1;
+        GLint u_inner_radius = -1;
+        GLint u_round_power = -1;
     };
 
     struct TexProgram {
@@ -24,6 +41,10 @@ namespace frost::render {
         GLint u_color_matrix = -1;
         GLint u_luminance_mult = -1;
         GLint u_encode_output = -1;
+        GLint u_round_center = -1;
+        GLint u_round_half = -1;
+        GLint u_round_radius = -1;
+        GLint u_round_power = -1;
     };
 
     struct OutputEncodeProgram {
@@ -48,6 +69,7 @@ namespace frost::render {
         void destroy() noexcept;
 
         [[nodiscard]] const RectProgram& rect() const noexcept { return m_rect; }
+        [[nodiscard]] const BorderProgram& border() const noexcept { return m_border; }
         [[nodiscard]] const TexProgram& tex_2d() const noexcept { return m_tex_2d; }
         [[nodiscard]] const TexProgram& tex_oes() const noexcept { return m_tex_oes; }
         [[nodiscard]] const OutputEncodeProgram& output_encode() const noexcept { return m_output_encode; }
@@ -58,6 +80,7 @@ namespace frost::render {
         [[nodiscard]] static GLuint link(GLuint vert, GLuint frag);
 
         RectProgram m_rect{};
+        BorderProgram m_border{};
         TexProgram m_tex_2d{};
         TexProgram m_tex_oes{};
         OutputEncodeProgram m_output_encode{};

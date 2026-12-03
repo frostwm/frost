@@ -10,6 +10,23 @@ namespace frost::render {
     class Renderer;
     struct RenderTarget;
 
+    struct RoundClip {
+        wlr_box box{};
+        float radius = 0.0f;
+        float power = 2.0f;
+        float expand = 0.0f;
+    };
+
+    struct BorderOptions {
+        wlr_box outer_box{};
+        wlr_box inner_box{};
+        wlr_render_color color{};
+        const pixman_region32_t* clip = nullptr;
+        float outer_radius = 0.0f;
+        float inner_radius = 0.0f;
+        float power = 2.0f;
+    };
+
     struct Pass {
         wlr_render_pass base{};
         Renderer* renderer = nullptr;
@@ -28,8 +45,9 @@ namespace frost::render {
         static Pass* from_wlr(wlr_render_pass* wlr_pass) noexcept;
         static Pass* begin(Renderer& renderer, wlr_buffer* buffer, const wlr_buffer_pass_options* options);
 
-        void add_rect(const wlr_render_rect_options& options);
-        void add_texture(const wlr_render_texture_options& options);
+        void add_rect(const wlr_render_rect_options& options, const RoundClip* round_clip = nullptr);
+        void add_border(const BorderOptions& options);
+        void add_texture(const wlr_render_texture_options& options, const RoundClip* round_clip = nullptr);
         bool submit();
     };
 

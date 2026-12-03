@@ -83,6 +83,8 @@ namespace frost {
         [[nodiscard]] bool is_urgent() const noexcept { return m_urgent; }
         [[nodiscard]] bool is_slide_hidden() const noexcept { return m_slide_hidden; }
         [[nodiscard]] bool has_visible_borders() const noexcept;
+        [[nodiscard]] int corner_radius() const noexcept;
+        [[nodiscard]] float corner_power() const noexcept;
         virtual void set_tiled_resizing(bool /*resizing*/) noexcept {}
         virtual void set_bounds(int /*width*/, int /*height*/) noexcept {}
         [[nodiscard]] Workspace* workspace() const noexcept { return m_workspace; }
@@ -148,6 +150,7 @@ namespace frost {
         void on_set_parent();
         void on_modal_changed();
         void update_clip() noexcept;
+        void update_round_clip() noexcept;
         void update_title(const char* title);
         void update_app_id(const char* app_id);
 
@@ -197,6 +200,7 @@ namespace frost {
         void flash_urgent() noexcept;
         void cancel_bell_timer() noexcept;
         [[nodiscard]] const std::array<float, 4>& border_color(const BorderConfig& cfg) const noexcept;
+        [[nodiscard]] bool is_smart_borderless() const noexcept;
 
         std::optional<wlr_box> m_slide_clip;
         bool m_slide_hidden = false;

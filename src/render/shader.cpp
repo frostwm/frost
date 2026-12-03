@@ -18,6 +18,11 @@ namespace frost::render {
         };
         constexpr std::string_view k_rect_frag(k_rect_frag_data, sizeof(k_rect_frag_data));
 
+        constexpr char k_border_frag_data[] = {
+#embed "../../resources/shaders/border.frag"
+        };
+        constexpr std::string_view k_border_frag(k_border_frag_data, sizeof(k_border_frag_data));
+
         constexpr char k_tex_vert_data[] = {
 #embed "../../resources/shaders/tex.vert"
         };
@@ -107,17 +112,23 @@ namespace frost::render {
     }
 
     bool ShaderCache::init(const GlExtensions& gl_exts) {
-        auto build_tex = [&](TexProgram& dst, std::string_view frag_prefix) -> bool {
-            const GLuint v = compile(GL_VERTEX_SHADER, "", k_tex_vert);
-            const GLuint f = compile(GL_FRAGMENT_SHADER, frag_prefix, k_tex_frag);
+        auto compile_program = [](std::string_view vert_src, std::string_view frag_src,
+                                  std::string_view frag_prefix = "") -> GLuint {
+            const GLuint v = compile(GL_VERTEX_SHADER, "", vert_src);
+            const GLuint f = compile(GL_FRAGMENT_SHADER, frag_prefix, frag_src);
             if (v == 0 || f == 0) {
                 glDeleteShader(v);
                 glDeleteShader(f);
-                return false;
+                return 0;
             }
-            dst.program = link(v, f);
+            const GLuint prog = link(v, f);
             glDeleteShader(v);
             glDeleteShader(f);
+            return prog;
+        };
+
+        auto build_tex = [&](TexProgram& dst, std::string_view frag_prefix) -> bool {
+            dst.program = compile_program(k_tex_vert, k_tex_frag, frag_prefix);
             if (dst.program == 0) {
                 return false;
             }
@@ -131,26 +142,37 @@ namespace frost::render {
             dst.u_color_matrix = glGetUniformLocation(dst.program, "u_color_matrix");
             dst.u_luminance_mult = glGetUniformLocation(dst.program, "u_luminance_mult");
             dst.u_encode_output = glGetUniformLocation(dst.program, "u_encode_output");
+            dst.u_round_center = glGetUniformLocation(dst.program, "u_round_center");
+            dst.u_round_half = glGetUniformLocation(dst.program, "u_round_half");
+            dst.u_round_radius = glGetUniformLocation(dst.program, "u_round_radius");
+            dst.u_round_power = glGetUniformLocation(dst.program, "u_round_power");
             return true;
         };
 
-        {
-            const GLuint v = compile(GL_VERTEX_SHADER, "", k_rect_vert);
-            const GLuint f = compile(GL_FRAGMENT_SHADER, "", k_rect_frag);
-            if (v == 0 || f == 0) {
-                glDeleteShader(v);
-                glDeleteShader(f);
-                return false;
-            }
-            m_rect.program = link(v, f);
-            glDeleteShader(v);
-            glDeleteShader(f);
-            if (m_rect.program == 0) {
-                return false;
-            }
-            m_rect.u_proj = glGetUniformLocation(m_rect.program, "u_proj");
-            m_rect.u_color = glGetUniformLocation(m_rect.program, "u_color");
+        m_rect.program = compile_program(k_rect_vert, k_rect_frag);
+        if (m_rect.program == 0) {
+            return false;
         }
+        m_rect.u_proj = glGetUniformLocation(m_rect.program, "u_proj");
+        m_rect.u_color = glGetUniformLocation(m_rect.program, "u_color");
+        m_rect.u_round_center = glGetUniformLocation(m_rect.program, "u_round_center");
+        m_rect.u_round_half = glGetUniformLocation(m_rect.program, "u_round_half");
+        m_rect.u_round_radius = glGetUniformLocation(m_rect.program, "u_round_radius");
+        m_rect.u_round_power = glGetUniformLocation(m_rect.program, "u_round_power");
+
+        m_border.program = compile_program(k_rect_vert, k_border_frag);
+        if (m_border.program == 0) {
+            return false;
+        }
+        m_border.u_proj = glGetUniformLocation(m_border.program, "u_proj");
+        m_border.u_color = glGetUniformLocation(m_border.program, "u_color");
+        m_border.u_outer_center = glGetUniformLocation(m_border.program, "u_outer_center");
+        m_border.u_outer_half = glGetUniformLocation(m_border.program, "u_outer_half");
+        m_border.u_outer_radius = glGetUniformLocation(m_border.program, "u_outer_radius");
+        m_border.u_inner_center = glGetUniformLocation(m_border.program, "u_inner_center");
+        m_border.u_inner_half = glGetUniformLocation(m_border.program, "u_inner_half");
+        m_border.u_inner_radius = glGetUniformLocation(m_border.program, "u_inner_radius");
+        m_border.u_round_power = glGetUniformLocation(m_border.program, "u_round_power");
 
         if (!build_tex(m_tex_2d, "")) {
             return false;
@@ -162,22 +184,14 @@ namespace frost::render {
             }
         }
 
-        {
-            const GLuint v = compile(GL_VERTEX_SHADER, "", k_tex_vert);
-            const GLuint f = compile(GL_FRAGMENT_SHADER, "", k_output_encode_frag);
-            if (v != 0 && f != 0) {
-                m_output_encode.program = link(v, f);
-                if (m_output_encode.program != 0) {
-                    m_output_encode.u_proj = glGetUniformLocation(m_output_encode.program, "u_proj");
-                    m_output_encode.u_tex_proj = glGetUniformLocation(m_output_encode.program, "u_tex_proj");
-                    m_output_encode.u_tex = glGetUniformLocation(m_output_encode.program, "u_tex");
-                    m_output_encode.u_lut = glGetUniformLocation(m_output_encode.program, "u_lut");
-                    m_output_encode.u_lut_scale = glGetUniformLocation(m_output_encode.program, "u_lut_scale");
-                    m_output_encode.u_lut_offset = glGetUniformLocation(m_output_encode.program, "u_lut_offset");
-                }
-            }
-            glDeleteShader(v);
-            glDeleteShader(f);
+        m_output_encode.program = compile_program(k_tex_vert, k_output_encode_frag);
+        if (m_output_encode.program != 0) {
+            m_output_encode.u_proj = glGetUniformLocation(m_output_encode.program, "u_proj");
+            m_output_encode.u_tex_proj = glGetUniformLocation(m_output_encode.program, "u_tex_proj");
+            m_output_encode.u_tex = glGetUniformLocation(m_output_encode.program, "u_tex");
+            m_output_encode.u_lut = glGetUniformLocation(m_output_encode.program, "u_lut");
+            m_output_encode.u_lut_scale = glGetUniformLocation(m_output_encode.program, "u_lut_scale");
+            m_output_encode.u_lut_offset = glGetUniformLocation(m_output_encode.program, "u_lut_offset");
         }
 
         return true;
@@ -190,6 +204,12 @@ namespace frost::render {
                 glDeleteProgram(m_rect.program);
             }
             m_rect = {};
+        }
+        if (m_border.program != 0) {
+            if (has_ctx) {
+                glDeleteProgram(m_border.program);
+            }
+            m_border = {};
         }
         if (m_tex_2d.program != 0) {
             if (has_ctx) {

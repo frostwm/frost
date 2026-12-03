@@ -157,6 +157,42 @@ namespace frost::render {
             return std::pow(std::clamp(v, 0.0f, 1.0f), 2.2f);
         }
 
+        [[nodiscard]] std::array<float, 4> to_pass_color(const wlr_render_color& c, bool use_linear) noexcept {
+            float r = c.r;
+            float g = c.g;
+            float b = c.b;
+            const float a = c.a;
+            if (use_linear && a > 1e-5f) {
+                r = gamma22_channel_to_linear(r / a) * a;
+                g = gamma22_channel_to_linear(g / a) * a;
+                b = gamma22_channel_to_linear(b / a) * a;
+            }
+            return {r, g, b, a};
+        }
+
+        [[nodiscard]] bool is_round_clip_active(const RoundClip* round_clip) noexcept {
+            return round_clip && round_clip->radius > 0.0f && round_clip->box.width > 0 && round_clip->box.height > 0;
+        }
+
+        void upload_round_clip_uniforms(GLint u_center, GLint u_half, GLint u_radius, GLint u_power,
+                                        const RoundClip* round_clip) noexcept {
+            if (!is_round_clip_active(round_clip)) {
+                glUniform1f(u_radius, 0.0f);
+                return;
+            }
+            const float half_w = (static_cast<float>(round_clip->box.width) * 0.5f) + round_clip->expand;
+            const float half_h = (static_cast<float>(round_clip->box.height) * 0.5f) + round_clip->expand;
+            const float cx = static_cast<float>(round_clip->box.x) + (static_cast<float>(round_clip->box.width) * 0.5f);
+            const float cy =
+                static_cast<float>(round_clip->box.y) + (static_cast<float>(round_clip->box.height) * 0.5f);
+            const float radius = std::clamp(round_clip->radius + round_clip->expand, 0.0f, std::min(half_w, half_h));
+            const float power = std::clamp(round_clip->power, 1.0f, 10.0f);
+            glUniform2f(u_center, cx, cy);
+            glUniform2f(u_half, half_w, half_h);
+            glUniform1f(u_radius, radius);
+            glUniform1f(u_power, power);
+        }
+
         bool impl_submit(wlr_render_pass* wlr_pass) {
             return Pass::from_wlr(wlr_pass)->submit();
         }
@@ -178,6 +214,9 @@ namespace frost::render {
     }
 
     Pass* Pass::from_wlr(wlr_render_pass* wlr_pass) noexcept {
+        if (!wlr_pass || wlr_pass->impl != &k_pass_impl) {
+            return nullptr;
+        }
         return reinterpret_cast<Pass*>(wlr_pass);
     }
 
@@ -236,7 +275,7 @@ namespace frost::render {
         return pass;
     }
 
-    void Pass::add_rect(const wlr_render_rect_options& options) {
+    void Pass::add_rect(const wlr_render_rect_options& options, const RoundClip* round_clip) {
         if (failed || !renderer || !target) {
             return;
         }
@@ -253,22 +292,18 @@ namespace frost::render {
         renderer->bind_vao(renderer->quad_vao());
         renderer->use_program(prog.program);
 
-        const bool blend = (options.blend_mode == WLR_RENDER_BLEND_MODE_PREMULTIPLIED) && (options.color.a < 1.0f);
+        const bool has_round = is_round_clip_active(round_clip);
+        const bool blend =
+            (options.blend_mode == WLR_RENDER_BLEND_MODE_PREMULTIPLIED) && (options.color.a < 1.0f || has_round);
         renderer->set_blend(blend);
 
-        float r = options.color.r;
-        float g = options.color.g;
-        float b = options.color.b;
-        const float a = options.color.a;
-        if (use_linear && a > 1e-5f) {
-            r = gamma22_channel_to_linear(r / a) * a;
-            g = gamma22_channel_to_linear(g / a) * a;
-            b = gamma22_channel_to_linear(b / a) * a;
-        }
+        const auto [r, g, b, a] = to_pass_color(options.color, use_linear);
 
         const Mat3 proj = build_dst_proj(box, width, height);
         glUniformMatrix3fv(prog.u_proj, 1, GL_FALSE, proj.data());
         glUniform4f(prog.u_color, r, g, b, a);
+        upload_round_clip_uniforms(prog.u_round_center, prog.u_round_half, prog.u_round_radius, prog.u_round_power,
+                                   round_clip);
 
         draw_clipped(*renderer, options.clip, width, height);
         if (use_linear) {
@@ -276,7 +311,57 @@ namespace frost::render {
         }
     }
 
-    void Pass::add_texture(const wlr_render_texture_options& options) {
+    void Pass::add_border(const BorderOptions& options) {
+        if (failed || !renderer || !target) {
+            return;
+        }
+        if (options.outer_box.width <= 0 || options.outer_box.height <= 0 || options.color.a <= 0.0f) {
+            return;
+        }
+
+        const auto& prog = renderer->shaders().border();
+        if (prog.program == 0) {
+            return;
+        }
+
+        renderer->bind_fbo(use_linear ? target->linear_fbo : target->fbo);
+        renderer->set_viewport(width, height);
+        renderer->bind_vao(renderer->quad_vao());
+        renderer->use_program(prog.program);
+        renderer->set_blend(true);
+
+        const auto [r, g, b, a] = to_pass_color(options.color, use_linear);
+
+        const float out_hw = static_cast<float>(options.outer_box.width) * 0.5f;
+        const float out_hh = static_cast<float>(options.outer_box.height) * 0.5f;
+        const float out_cx = static_cast<float>(options.outer_box.x) + out_hw;
+        const float out_cy = static_cast<float>(options.outer_box.y) + out_hh;
+        const float out_rad = std::clamp(options.outer_radius, 0.0f, std::min(out_hw, out_hh));
+
+        const float in_hw = std::max(0.0f, static_cast<float>(options.inner_box.width) * 0.5f);
+        const float in_hh = std::max(0.0f, static_cast<float>(options.inner_box.height) * 0.5f);
+        const float in_cx = static_cast<float>(options.inner_box.x) + in_hw;
+        const float in_cy = static_cast<float>(options.inner_box.y) + in_hh;
+        const float in_rad = std::clamp(options.inner_radius, 0.0f, std::min(in_hw, in_hh));
+
+        const Mat3 proj = build_dst_proj(options.outer_box, width, height);
+        glUniformMatrix3fv(prog.u_proj, 1, GL_FALSE, proj.data());
+        glUniform4f(prog.u_color, r, g, b, a);
+        glUniform2f(prog.u_outer_center, out_cx, out_cy);
+        glUniform2f(prog.u_outer_half, out_hw, out_hh);
+        glUniform1f(prog.u_outer_radius, out_rad);
+        glUniform2f(prog.u_inner_center, in_cx, in_cy);
+        glUniform2f(prog.u_inner_half, in_hw, in_hh);
+        glUniform1f(prog.u_inner_radius, in_rad);
+        glUniform1f(prog.u_round_power, std::clamp(options.power, 1.0f, 10.0f));
+
+        draw_clipped(*renderer, options.clip, width, height);
+        if (use_linear) {
+            add_dirty_clipped(dirty, options.outer_box, options.clip, width, height);
+        }
+    }
+
+    void Pass::add_texture(const wlr_render_texture_options& options, const RoundClip* round_clip) {
         if (failed || !renderer || !target) {
             return;
         }
@@ -313,8 +398,9 @@ namespace frost::render {
         }
 
         const float alpha = wlr_render_texture_options_get_alpha(&options);
-        const bool blend =
-            (options.blend_mode == WLR_RENDER_BLEND_MODE_PREMULTIPLIED) && (tex->has_alpha || alpha < 1.0f);
+        const bool has_round = is_round_clip_active(round_clip);
+        const bool blend = (options.blend_mode == WLR_RENDER_BLEND_MODE_PREMULTIPLIED) &&
+                           (tex->has_alpha || alpha < 1.0f || has_round);
 
         const float lum_mult = options.luminance_multiplier ? *options.luminance_multiplier : 1.0f;
         bool has_color_matrix = false;
@@ -363,6 +449,8 @@ namespace frost::render {
         }
         glUniform1f(prog.u_luminance_mult, lum_mult);
         glUniform1i(prog.u_encode_output, use_linear ? 0 : 1);
+        upload_round_clip_uniforms(prog.u_round_center, prog.u_round_half, prog.u_round_radius, prog.u_round_power,
+                                   round_clip);
 
         const GLint filter = (options.filter_mode == WLR_SCALE_FILTER_NEAREST) ? GL_NEAREST : GL_LINEAR;
         glActiveTexture(GL_TEXTURE0);
