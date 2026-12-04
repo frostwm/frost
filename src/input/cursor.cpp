@@ -229,7 +229,7 @@ namespace frost::input {
                     return false;
                 }
             } else if (const Layer* layer = Layer::try_from(root)) {
-                if (!layer->output() || !layer->output()->is_enabled()) {
+                if (!layer->output().is_enabled()) {
                     return false;
                 }
             }
@@ -630,7 +630,7 @@ namespace frost::input {
                 m_input.compositor().scene().window_at(m_wlr_cursor->x, m_wlr_cursor->y, &surface, &sx, &sy);
             if (excl) {
                 if (const auto* layer = matching_exclusive_layer(surface, excl)) {
-                    m_input.compositor().set_focused_output(layer->output());
+                    m_input.compositor().set_focused_output(&layer->output());
                     m_input.compositor().focus_surface(layer->surface());
                 }
             } else if (window != nullptr) {
@@ -650,7 +650,7 @@ namespace frost::input {
                 }
             } else if (surface != nullptr) {
                 if (auto* layer = Layer::try_from(root_popup_parent(surface)); layer && layer->is_focusable()) {
-                    m_input.compositor().set_focused_output(layer->output());
+                    m_input.compositor().set_focused_output(&layer->output());
                     m_input.compositor().focus_surface(layer->surface());
                 } else if (auto* xsurf = wlr_xwayland_surface_try_from_wlr_surface(surface);
                            xsurf && xsurf->override_redirect &&

@@ -29,7 +29,7 @@ namespace frost {
             wlr_surface* root_surface = root_popup_parent(popup->parent);
 
             if (const auto* layer = Layer::try_from(root_surface)) {
-                if (auto box = valid_output_box(layer->output())) {
+                if (auto box = valid_output_box(&layer->output())) {
                     return box;
                 }
             } else if (const auto* window = Window::try_from(root_surface)) {

@@ -1009,7 +1009,7 @@ namespace frost {
             if (root && root->mapped) {
                 const auto* layer = Layer::try_from(root);
                 const auto* xsurf = wlr_xwayland_surface_try_from_wlr_surface(root);
-                bool keep_focus = layer && layer->is_focusable() && layer->output()->is_enabled();
+                bool keep_focus = layer && layer->is_focusable() && layer->output().is_enabled();
                 if (!keep_focus && xsurf && xsurf->override_redirect &&
                     wlr_xwayland_surface_override_redirect_wants_focus(xsurf)) {
                     update_popup_positions();
@@ -1175,9 +1175,7 @@ namespace frost {
         if (!layer || !layer->is_mapped() || is_session_locked() || is_exit_dialog_open()) {
             return;
         }
-        if (layer->output()) {
-            set_focused_output(layer->output());
-        }
+        set_focused_output(&layer->output());
         m_input->cursor().cancel_grab();
         if (layer->is_exclusive()) {
             cancel_animations();

@@ -50,7 +50,7 @@ namespace frost::input {
                 return out.is_enabled() && win->workspace() == &out.active_workspace();
             }
             if (const Layer* layer = Layer::try_from(root)) {
-                return layer->output() && layer->output()->is_enabled();
+                return layer->output().is_enabled();
             }
             return true;
         }

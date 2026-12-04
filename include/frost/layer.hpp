@@ -22,7 +22,7 @@ namespace frost {
         [[nodiscard]] wlr_surface* surface() const noexcept { return m_layer_surface->surface; }
         [[nodiscard]] scene::LayerSurface* scene_layer() const noexcept { return m_scene_layer.get(); }
         [[nodiscard]] scene::Tree* scene_tree() const noexcept { return m_scene_tree; }
-        [[nodiscard]] Output* output() const noexcept { return &m_output; }
+        [[nodiscard]] Output& output() const noexcept { return m_output; }
         [[nodiscard]] bool is_mapped() const noexcept { return surface()->mapped; }
         [[nodiscard]] bool is_initialized() const noexcept { return m_layer_surface->initialized; }
         [[nodiscard]] bool is_exclusive() const noexcept {
