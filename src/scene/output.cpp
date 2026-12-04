@@ -525,6 +525,7 @@ namespace frost::scene {
         hook->unlink();
         if (auto* self = static_cast<SceneOutput*>(hook->owner)) {
             self->m_scanout_feedback_surface = nullptr;
+            self->m_scanout_feedback_debounce = 0;
         }
     }
 
@@ -557,7 +558,7 @@ namespace frost::scene {
     }
 
     SceneOutput::~SceneOutput() {
-        update_scanout_feedback(nullptr);
+        note_scanout_candidate(nullptr);
         clear_sw_gamma_transform();
         destroy_timelines();
         m_feedback_destroy_hook.unlink();
@@ -587,6 +588,25 @@ namespace frost::scene {
         wlr_drm_syncobj_timeline_unref(m_out_timeline);
         m_in_timeline = nullptr;
         m_out_timeline = nullptr;
+    }
+
+    void SceneOutput::note_scanout_candidate(wlr_surface* surface) noexcept {
+        if (!surface) {
+            m_scanout_feedback_debounce = 0;
+            update_scanout_feedback(nullptr);
+            return;
+        }
+        if (m_scanout_feedback_surface && m_scanout_feedback_surface != surface) {
+            update_scanout_feedback(nullptr);
+            m_scanout_feedback_debounce = 0;
+        }
+        constexpr uint8_t k_debounce_frames = 30;
+        if (m_scanout_feedback_debounce < k_debounce_frames) {
+            ++m_scanout_feedback_debounce;
+        }
+        if (m_scanout_feedback_debounce >= k_debounce_frames) {
+            update_scanout_feedback(surface);
+        }
     }
 
     void SceneOutput::update_scanout_feedback(wlr_surface* surface) noexcept {
@@ -717,7 +737,7 @@ namespace frost::scene {
             if (m_output && m_scene.root()) {
                 notify_leaves_for_disabled(m_scene.root(), m_output);
             }
-            update_scanout_feedback(nullptr);
+            note_scanout_candidate(nullptr);
             m_prev_scanout = false;
             return;
         }
@@ -754,7 +774,7 @@ namespace frost::scene {
 
     void SceneOutput::on_output_destroy() {
         m_listeners.clear();
-        update_scanout_feedback(nullptr);
+        note_scanout_candidate(nullptr);
         clear_sw_gamma_transform();
         destroy_timelines();
         if (m_output && m_scene.root()) {
@@ -847,10 +867,17 @@ namespace frost::scene {
         }
 
         wlr_surface* scanout_candidate_surface = nullptr;
-        if (!m_sw_gamma_transform && !m_output->image_description && wlr_output_is_direct_scanout_allowed(m_output) &&
-            !items.empty() && !items.back().is_rect && items.back().buffer) {
+        constexpr uint32_t scanout_blocked_mask =
+            WLR_OUTPUT_STATE_MODE | WLR_OUTPUT_STATE_ENABLED | WLR_OUTPUT_STATE_RENDER_FORMAT;
+        if ((state->committed & scanout_blocked_mask) == 0 && !m_sw_gamma_transform && !m_output->image_description &&
+            wlr_output_is_direct_scanout_allowed(m_output) && !items.empty() && !items.back().is_rect &&
+            items.back().buffer) {
             auto& top = items.back();
             wlr_buffer* scan_buf = top.buffer->raw_buffer();
+            if (auto* client_buf = scan_buf ? wlr_client_buffer_get(scan_buf) : nullptr;
+                client_buf && client_buf->source && client_buf->source->n_locks > 0) {
+                scan_buf = client_buf->source;
+            }
             const bool covers_full =
                 top.dst_box.x == 0 && top.dst_box.y == 0 && top.dst_box.width == phys_w && top.dst_box.height == phys_h;
             if (scan_buf && covers_full && !top.clipped && top.fully_opaque && top.buffer->opacity() >= 1.0f &&
@@ -862,15 +889,15 @@ namespace frost::scene {
                                                      top.src_box.height == static_cast<double>(scan_buf->height));
                 if (full_src) {
                     bool sync_ok = true;
-                    bool set_wait_timeline = false;
+                    wlr_drm_syncobj_timeline* wait_timeline = nullptr;
+                    uint64_t wait_point = 0;
                     if (wlr_surface* surf = top.buffer->surface()) {
                         scanout_candidate_surface = surf;
                         if (auto* sync_state = wlr_linux_drm_syncobj_v1_get_surface_state(surf);
                             sync_state && sync_state->acquire_timeline) {
                             if (m_output->backend && m_output->backend->features.timeline) {
-                                wlr_output_state_set_wait_timeline(state, sync_state->acquire_timeline,
-                                                                   sync_state->acquire_point);
-                                set_wait_timeline = true;
+                                wait_timeline = sync_state->acquire_timeline;
+                                wait_point = sync_state->acquire_point;
                             } else {
                                 sync_ok = false;
                             }
@@ -878,57 +905,49 @@ namespace frost::scene {
                     }
 
                     if (sync_ok) {
-                        bool set_signal_timeline = false;
-                        uint64_t next_out_point = 0;
-                        if (m_out_timeline) {
-                            next_out_point = m_out_point + 1;
-                            wlr_output_state_set_signal_timeline(state, m_out_timeline, next_out_point);
-                            set_signal_timeline = true;
-                        }
-                        wlr_output_state_set_buffer(state, scan_buf);
-                        if (wlr_output_test_state(m_output, state)) {
-                            if (set_signal_timeline) {
-                                m_out_point = next_out_point;
-                                m_pending_out_point = m_out_point;
+                        wlr_output_state pending;
+                        wlr_output_state_init(&pending);
+                        if (wlr_output_state_copy(&pending, state)) {
+                            if (wait_timeline) {
+                                wlr_output_state_set_wait_timeline(&pending, wait_timeline, wait_point);
                             }
-                            update_scanout_feedback(scanout_candidate_surface);
-                            if (wlr_surface* surf = top.buffer->surface()) {
-                                wlr_presentation_surface_scanned_out_on_output(surf, m_output);
+                            bool set_signal_timeline = false;
+                            uint64_t next_out_point = 0;
+                            if (m_out_timeline) {
+                                next_out_point = m_out_point + 1;
+                                wlr_output_state_set_signal_timeline(&pending, m_out_timeline, next_out_point);
+                                set_signal_timeline = true;
+                            }
+                            wlr_output_state_set_buffer(&pending, scan_buf);
+                            if (wlr_output_test_state(m_output, &pending) && wlr_output_state_copy(state, &pending)) {
+                                wlr_output_state_finish(&pending);
                                 if (set_signal_timeline) {
-                                    if (auto* sync_state = wlr_linux_drm_syncobj_v1_get_surface_state(surf)) {
-                                        wlr_linux_drm_syncobj_v1_state_add_release_point(
-                                            sync_state, m_out_timeline, m_out_point, m_output->event_loop);
+                                    m_out_point = next_out_point;
+                                    m_pending_out_point = m_out_point;
+                                }
+                                note_scanout_candidate(scanout_candidate_surface);
+                                if (wlr_surface* surf = top.buffer->surface()) {
+                                    wlr_presentation_surface_scanned_out_on_output(surf, m_output);
+                                    if (set_signal_timeline) {
+                                        if (auto* sync_state = wlr_linux_drm_syncobj_v1_get_surface_state(surf)) {
+                                            wlr_linux_drm_syncobj_v1_state_add_release_point(
+                                                sync_state, m_out_timeline, m_out_point, m_output->event_loop);
+                                        }
                                     }
                                 }
+                                m_prev_scanout = true;
+                                m_force_damage = false;
+                                pixman_region32_clear(&m_damage_ring.current);
+                                return true;
                             }
-                            m_prev_scanout = true;
-                            m_force_damage = false;
-                            pixman_region32_clear(&m_damage_ring.current);
-                            return true;
                         }
-                        if (state->buffer) {
-                            wlr_buffer_unlock(state->buffer);
-                            state->buffer = nullptr;
-                        }
-                        state->committed &= ~WLR_OUTPUT_STATE_BUFFER;
-                        if (set_wait_timeline && state->wait_timeline) {
-                            wlr_drm_syncobj_timeline_unref(state->wait_timeline);
-                            state->wait_timeline = nullptr;
-                            state->wait_point = 0;
-                            state->committed &= ~WLR_OUTPUT_STATE_WAIT_TIMELINE;
-                        }
-                        if (set_signal_timeline && state->signal_timeline) {
-                            wlr_drm_syncobj_timeline_unref(state->signal_timeline);
-                            state->signal_timeline = nullptr;
-                            state->signal_point = 0;
-                            state->committed &= ~WLR_OUTPUT_STATE_SIGNAL_TIMELINE;
-                        }
+                        wlr_output_state_finish(&pending);
                     }
                 }
             }
         }
 
-        update_scanout_feedback(scanout_candidate_surface);
+        note_scanout_candidate(scanout_candidate_surface);
 
         if (m_prev_scanout) {
             m_prev_scanout = false;

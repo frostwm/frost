@@ -326,6 +326,7 @@ namespace frost::scene {
         void on_output_destroy();
         void clear_sw_gamma_transform() noexcept;
         void destroy_timelines() noexcept;
+        void note_scanout_candidate(wlr_surface* surface) noexcept;
         void update_scanout_feedback(wlr_surface* surface) noexcept;
 
         Scene& m_scene;
@@ -340,6 +341,7 @@ namespace frost::scene {
         bool m_pending_gamma_commit = false;
         bool m_force_damage = true;
         bool m_prev_scanout = false;
+        uint8_t m_scanout_feedback_debounce = 0;
         wlr_surface* m_scanout_feedback_surface = nullptr;
         wlr_drm_syncobj_timeline* m_in_timeline = nullptr;
         uint64_t m_in_point = 0;

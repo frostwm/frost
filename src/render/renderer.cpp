@@ -161,13 +161,13 @@ namespace frost::render {
             Texture* tex = m_textures.back();
             m_textures.pop_back();
             tex->destroy_gl();
+            tex->dmabuf = nullptr;
             tex->renderer = nullptr;
-            if (tex->has_addon) {
-                wlr_addon_finish(&tex->buffer_addon);
-                tex->has_addon = false;
-                tex->buffer = nullptr;
-                tex->release_ref();
-            }
+        }
+
+        while (!m_dmabuf_buffers.empty()) {
+            DmabufBuffer* db = m_dmabuf_buffers.back();
+            db->destroy();
         }
 
         while (!m_targets.empty()) {
@@ -405,6 +405,14 @@ namespace frost::render {
 
     void Renderer::untrack_texture(Texture* tex) noexcept {
         std::erase(m_textures, tex);
+    }
+
+    void Renderer::track_dmabuf_buffer(DmabufBuffer* db) {
+        m_dmabuf_buffers.push_back(db);
+    }
+
+    void Renderer::untrack_dmabuf_buffer(DmabufBuffer* db) noexcept {
+        std::erase(m_dmabuf_buffers, db);
     }
 
     void Renderer::untrack_target(RenderTarget* target) noexcept {

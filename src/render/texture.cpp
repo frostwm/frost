@@ -16,20 +16,87 @@ namespace frost::render {
 
     namespace {
 
-        void texture_addon_destroy(wlr_addon* addon) {
-            auto* tex = wl_container_of(addon, static_cast<Texture*>(nullptr), buffer_addon);
-            if (tex->has_addon) {
-                wlr_addon_finish(&tex->buffer_addon);
-                tex->has_addon = false;
-            }
-            tex->buffer = nullptr;
-            tex->release_ref();
+        void dmabuf_addon_destroy(wlr_addon* addon) {
+            auto* db = wl_container_of(addon, static_cast<DmabufBuffer*>(nullptr), addon);
+            db->destroy();
         }
 
-        constexpr wlr_addon_interface k_texture_addon_impl = {
-            .name = "frost_render_texture",
-            .destroy = texture_addon_destroy,
+        constexpr wlr_addon_interface k_dmabuf_addon_impl = {
+            .name = "frost_render_dmabuf",
+            .destroy = dmabuf_addon_destroy,
         };
+
+        [[nodiscard]] DmabufBuffer* get_or_create_dmabuf_buffer(Renderer& renderer, wlr_buffer* buffer) {
+            if (auto* existing = wlr_addon_find(&buffer->addons, &renderer, &k_dmabuf_addon_impl)) {
+                return wl_container_of(existing, static_cast<DmabufBuffer*>(nullptr), addon);
+            }
+
+            wlr_dmabuf_attributes dmabuf{};
+            const auto& egl = renderer.egl();
+            if (egl.is_software() || !egl.gl_exts().oes_egl_image || !egl.procs().gl_egl_image_target_texture_2d ||
+                !wlr_buffer_get_dmabuf(buffer, &dmabuf)) {
+                return nullptr;
+            }
+
+            const bool ext_only = renderer.formats().is_external_only(dmabuf.format, dmabuf.modifier);
+            if (ext_only && !renderer.shaders().has_tex_oes()) {
+                return nullptr;
+            }
+
+            const auto guard = egl.make_current();
+            if (!guard.is_valid()) {
+                return nullptr;
+            }
+
+            EGLImageKHR image = egl.create_dmabuf_image(dmabuf);
+            if (image == EGL_NO_IMAGE_KHR) {
+                log_error("failed to create EGLImage for dmabuf format 0x{:x}", dmabuf.format);
+                return nullptr;
+            }
+
+            auto bind_target = [&](GLenum target) -> GLuint {
+                GLuint gl_tex = 0;
+                glGenTextures(1, &gl_tex);
+                glBindTexture(target, gl_tex);
+                glTexParameteri(target, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+                glTexParameteri(target, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+                while (glGetError() != GL_NO_ERROR) {
+                }
+                egl.procs().gl_egl_image_target_texture_2d(target, image);
+                const GLenum err = glGetError();
+                glBindTexture(target, 0);
+                if (err != GL_NO_ERROR) {
+                    glDeleteTextures(1, &gl_tex);
+                    return 0;
+                }
+                return gl_tex;
+            };
+
+            GLenum target = ext_only ? GL_TEXTURE_EXTERNAL_OES : GL_TEXTURE_2D;
+            GLuint gl_tex = bind_target(target);
+            if (gl_tex == 0 && target == GL_TEXTURE_2D && renderer.shaders().has_tex_oes()) {
+                target = GL_TEXTURE_EXTERNAL_OES;
+                gl_tex = bind_target(target);
+            }
+
+            if (gl_tex == 0) {
+                log_error("glEGLImageTargetTexture2DOES failed for dmabuf format 0x{:x}", dmabuf.format);
+                egl.destroy_image(image);
+                return nullptr;
+            }
+
+            auto* db = new DmabufBuffer();
+            db->renderer = &renderer;
+            db->buffer = buffer;
+            db->tex = gl_tex;
+            db->target = target;
+            db->image = image;
+            db->drm_format = dmabuf.format;
+            db->has_alpha = pixel_format_has_alpha(dmabuf.format);
+            wlr_addon_init(&db->addon, &buffer->addons, &renderer, &k_dmabuf_addon_impl);
+            renderer.track_dmabuf_buffer(db);
+            return db;
+        }
 
         bool impl_update_from_buffer(wlr_texture* wlr_tex, wlr_buffer* buffer, const pixman_region32_t* damage) {
             auto* tex = Texture::from_wlr(wlr_tex);
@@ -108,7 +175,8 @@ namespace frost::render {
 
         bool impl_read_pixels(wlr_texture* wlr_tex, const wlr_texture_read_pixels_options* options) {
             auto* tex = Texture::from_wlr(wlr_tex);
-            if (!tex || !tex->renderer || !options || !options->data) {
+            const GLuint gl_tex = tex ? tex->gl_tex() : 0;
+            if (!tex || !tex->renderer || gl_tex == 0 || !options || !options->data) {
                 return false;
             }
             const PixelFormat* fmt = find_pixel_format(options->format);
@@ -142,7 +210,7 @@ namespace frost::render {
                                                   (tex->drm_format == options->format) &&
                                                   (tex->has_alpha || !fmt->has_alpha);
             if (format_direct_compatible) {
-                glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, tex->tex, 0);
+                glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, gl_tex, 0);
             }
 
             const bool direct_ok =
@@ -208,7 +276,7 @@ namespace frost::render {
                 glUniform1f(prog.u_round_radius, 0.0f);
 
                 glActiveTexture(GL_TEXTURE0);
-                glBindTexture(tex->target, tex->tex);
+                glBindTexture(tex->target, gl_tex);
                 glTexParameteri(tex->target, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
                 glTexParameteri(tex->target, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
                 glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
@@ -243,7 +311,7 @@ namespace frost::render {
             if (!tex) {
                 return;
             }
-            tex->release_ref();
+            tex->destroy();
         }
 
         constexpr wlr_texture_impl k_texture_impl = {
@@ -255,149 +323,8 @@ namespace frost::render {
 
     }
 
-    Texture* Texture::from_wlr(wlr_texture* wlr_tex) noexcept {
-        if (!wlr_tex || wlr_tex->impl != &k_texture_impl) {
-            return nullptr;
-        }
-        return reinterpret_cast<Texture*>(wlr_tex);
-    }
-
-    Texture* Texture::create_from_buffer(Renderer& renderer, wlr_buffer* buffer) {
-        if (!buffer || buffer->width <= 0 || buffer->height <= 0) {
-            return nullptr;
-        }
-
-        if (auto* existing = wlr_addon_find(&buffer->addons, &renderer, &k_texture_addon_impl)) {
-            auto* tex = wl_container_of(existing, static_cast<Texture*>(nullptr), buffer_addon);
-            ++tex->ref_count;
-            return tex;
-        }
-
-        wlr_dmabuf_attributes dmabuf{};
-        const auto& egl = renderer.egl();
-        if (!egl.is_software() && egl.gl_exts().oes_egl_image && egl.procs().gl_egl_image_target_texture_2d &&
-            wlr_buffer_get_dmabuf(buffer, &dmabuf)) {
-            const bool ext_only = renderer.formats().is_external_only(dmabuf.format, dmabuf.modifier);
-            if (!ext_only || renderer.shaders().has_tex_oes()) {
-                const auto guard = egl.make_current();
-                if (guard.is_valid()) {
-                    EGLImageKHR image = egl.create_dmabuf_image(dmabuf);
-                    if (image != EGL_NO_IMAGE_KHR) {
-                        GLenum target = ext_only ? GL_TEXTURE_EXTERNAL_OES : GL_TEXTURE_2D;
-                        GLuint gl_tex = 0;
-                        glGenTextures(1, &gl_tex);
-                        glBindTexture(target, gl_tex);
-                        glTexParameteri(target, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
-                        glTexParameteri(target, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
-                        while (glGetError() != GL_NO_ERROR) {
-                        }
-                        egl.procs().gl_egl_image_target_texture_2d(target, image);
-                        GLenum bind_err = glGetError();
-                        glBindTexture(target, 0);
-
-                        if (bind_err != GL_NO_ERROR && target == GL_TEXTURE_2D && renderer.shaders().has_tex_oes()) {
-                            glDeleteTextures(1, &gl_tex);
-                            gl_tex = 0;
-                            target = GL_TEXTURE_EXTERNAL_OES;
-                            glGenTextures(1, &gl_tex);
-                            glBindTexture(target, gl_tex);
-                            glTexParameteri(target, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
-                            glTexParameteri(target, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
-                            egl.procs().gl_egl_image_target_texture_2d(target, image);
-                            bind_err = glGetError();
-                            glBindTexture(target, 0);
-                        }
-
-                        if (bind_err == GL_NO_ERROR) {
-                            auto* tex = new Texture();
-                            wlr_texture_init(&tex->base, renderer.raw(), &k_texture_impl,
-                                             static_cast<uint32_t>(buffer->width),
-                                             static_cast<uint32_t>(buffer->height));
-                            tex->renderer = &renderer;
-                            tex->buffer = buffer;
-                            tex->image = image;
-                            tex->drm_format = dmabuf.format;
-                            tex->has_alpha = pixel_format_has_alpha(dmabuf.format);
-                            tex->target = target;
-                            tex->tex = gl_tex;
-                            tex->is_dmabuf = true;
-                            tex->ref_count = 2;
-
-                            wlr_addon_init(&tex->buffer_addon, &buffer->addons, &renderer, &k_texture_addon_impl);
-                            tex->has_addon = true;
-                            renderer.track_texture(tex);
-                            return tex;
-                        }
-
-                        log_error("glEGLImageTargetTexture2DOES failed for dmabuf format 0x{:x} (0x{:x})",
-                                  dmabuf.format, static_cast<unsigned>(bind_err));
-                        glDeleteTextures(1, &gl_tex);
-                        egl.destroy_image(image);
-                    } else {
-                        log_error("failed to create EGLImage for dmabuf format 0x{:x}", dmabuf.format);
-                    }
-                }
-            }
-        }
-
-        void* data = nullptr;
-        uint32_t drm_fmt = 0;
-        size_t stride = 0;
-        if (!wlr_buffer_begin_data_ptr_access(buffer, WLR_BUFFER_DATA_PTR_ACCESS_READ, &data, &drm_fmt, &stride)) {
-            return nullptr;
-        }
-
-        const PixelFormat* fmt = find_pixel_format(drm_fmt);
-        if (!fmt || !pixel_format_supported(*fmt, renderer.egl().gl_exts()) || fmt->bytes_per_pixel == 0 ||
-            (stride % fmt->bytes_per_pixel) != 0) {
-            wlr_buffer_end_data_ptr_access(buffer);
-            log_error("unsupported shm buffer format 0x{:x}", drm_fmt);
-            return nullptr;
-        }
-
-        const auto guard = renderer.egl().make_current();
-        if (!guard.is_valid()) {
-            wlr_buffer_end_data_ptr_access(buffer);
-            return nullptr;
-        }
-
-        auto* tex = new Texture();
-        wlr_texture_init(&tex->base, renderer.raw(), &k_texture_impl, static_cast<uint32_t>(buffer->width),
-                         static_cast<uint32_t>(buffer->height));
-        tex->renderer = &renderer;
-        tex->drm_format = drm_fmt;
-        tex->has_alpha = fmt->has_alpha;
-        tex->target = GL_TEXTURE_2D;
-        tex->is_dmabuf = false;
-        tex->ref_count = 1;
-
-        glGenTextures(1, &tex->tex);
-        glBindTexture(GL_TEXTURE_2D, tex->tex);
-        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
-        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
-        glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
-        glPixelStorei(GL_UNPACK_ROW_LENGTH, static_cast<GLint>(stride / fmt->bytes_per_pixel));
-        while (glGetError() != GL_NO_ERROR) {
-        }
-        glTexImage2D(GL_TEXTURE_2D, 0, fmt->gl_internal_format, buffer->width, buffer->height, 0, fmt->gl_format,
-                     fmt->gl_type, data);
-        const GLenum upload_err = glGetError();
-        glPixelStorei(GL_UNPACK_ROW_LENGTH, 0);
-        glBindTexture(GL_TEXTURE_2D, 0);
-
-        wlr_buffer_end_data_ptr_access(buffer);
-        if (upload_err != GL_NO_ERROR) {
-            log_error("glTexImage2D failed for shm format 0x{:x} (0x{:x})", drm_fmt, static_cast<unsigned>(upload_err));
-            glDeleteTextures(1, &tex->tex);
-            delete tex;
-            return nullptr;
-        }
-        renderer.track_texture(tex);
-        return tex;
-    }
-
-    bool Texture::ensure_dmabuf_color(wlr_color_encoding encoding, wlr_color_range range) {
-        if (!is_dmabuf || !buffer || !renderer) {
+    bool DmabufBuffer::ensure_color(wlr_color_encoding encoding, wlr_color_range range) {
+        if (!buffer || !renderer || tex == 0) {
             return true;
         }
         if (encoding == cached_encoding && range == cached_range) {
@@ -436,40 +363,139 @@ namespace frost::render {
         return true;
     }
 
-    void Texture::destroy_gl() noexcept {
-        if (!renderer) {
-            return;
-        }
-        if (tex != 0 || image != EGL_NO_IMAGE_KHR) {
-            const auto guard = renderer->egl().make_current();
-            if (guard.is_valid()) {
-                if (tex != 0) {
+    void DmabufBuffer::destroy() noexcept {
+        wlr_addon_finish(&addon);
+        buffer = nullptr;
+        if (renderer) {
+            if (tex != 0) {
+                const auto guard = renderer->egl().make_current();
+                if (guard.is_valid()) {
                     glDeleteTextures(1, &tex);
                 }
             }
             if (image != EGL_NO_IMAGE_KHR) {
                 renderer->egl().destroy_image(image);
             }
+            renderer->untrack_dmabuf_buffer(this);
+            renderer = nullptr;
+        }
+        tex = 0;
+        image = EGL_NO_IMAGE_KHR;
+        delete this;
+    }
+
+    Texture* Texture::from_wlr(wlr_texture* wlr_tex) noexcept {
+        if (!wlr_tex || wlr_tex->impl != &k_texture_impl) {
+            return nullptr;
+        }
+        return reinterpret_cast<Texture*>(wlr_tex);
+    }
+
+    Texture* Texture::create_from_buffer(Renderer& renderer, wlr_buffer* buffer) {
+        if (!buffer || buffer->width <= 0 || buffer->height <= 0) {
+            return nullptr;
+        }
+
+        if (DmabufBuffer* cached = get_or_create_dmabuf_buffer(renderer, buffer)) {
+            auto* tex = new Texture();
+            wlr_texture_init(&tex->base, renderer.raw(), &k_texture_impl, static_cast<uint32_t>(buffer->width),
+                             static_cast<uint32_t>(buffer->height));
+            tex->renderer = &renderer;
+            tex->dmabuf = cached;
+            tex->locked_buffer = wlr_buffer_lock(buffer);
+            tex->target = cached->target;
+            tex->drm_format = cached->drm_format;
+            tex->has_alpha = cached->has_alpha;
+            tex->is_dmabuf = true;
+            renderer.track_texture(tex);
+            return tex;
+        }
+
+        void* data = nullptr;
+        uint32_t drm_fmt = 0;
+        size_t stride = 0;
+        if (!wlr_buffer_begin_data_ptr_access(buffer, WLR_BUFFER_DATA_PTR_ACCESS_READ, &data, &drm_fmt, &stride)) {
+            return nullptr;
+        }
+
+        const PixelFormat* fmt = find_pixel_format(drm_fmt);
+        if (!fmt || !pixel_format_supported(*fmt, renderer.egl().gl_exts()) || fmt->bytes_per_pixel == 0 ||
+            (stride % fmt->bytes_per_pixel) != 0) {
+            wlr_buffer_end_data_ptr_access(buffer);
+            log_error("unsupported shm buffer format 0x{:x}", drm_fmt);
+            return nullptr;
+        }
+
+        const auto guard = renderer.egl().make_current();
+        if (!guard.is_valid()) {
+            wlr_buffer_end_data_ptr_access(buffer);
+            return nullptr;
+        }
+
+        auto* tex = new Texture();
+        wlr_texture_init(&tex->base, renderer.raw(), &k_texture_impl, static_cast<uint32_t>(buffer->width),
+                         static_cast<uint32_t>(buffer->height));
+        tex->renderer = &renderer;
+        tex->drm_format = drm_fmt;
+        tex->has_alpha = fmt->has_alpha;
+        tex->target = GL_TEXTURE_2D;
+        tex->is_dmabuf = false;
+
+        glGenTextures(1, &tex->tex);
+        glBindTexture(GL_TEXTURE_2D, tex->tex);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+        glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
+        glPixelStorei(GL_UNPACK_ROW_LENGTH, static_cast<GLint>(stride / fmt->bytes_per_pixel));
+        while (glGetError() != GL_NO_ERROR) {
+        }
+        glTexImage2D(GL_TEXTURE_2D, 0, fmt->gl_internal_format, buffer->width, buffer->height, 0, fmt->gl_format,
+                     fmt->gl_type, data);
+        const GLenum upload_err = glGetError();
+        glPixelStorei(GL_UNPACK_ROW_LENGTH, 0);
+        glBindTexture(GL_TEXTURE_2D, 0);
+
+        wlr_buffer_end_data_ptr_access(buffer);
+        if (upload_err != GL_NO_ERROR) {
+            log_error("glTexImage2D failed for shm format 0x{:x} (0x{:x})", drm_fmt, static_cast<unsigned>(upload_err));
+            glDeleteTextures(1, &tex->tex);
+            delete tex;
+            return nullptr;
+        }
+        renderer.track_texture(tex);
+        return tex;
+    }
+
+    bool Texture::ensure_dmabuf_color(wlr_color_encoding encoding, wlr_color_range range) {
+        if (!is_dmabuf || !dmabuf) {
+            return true;
+        }
+        return dmabuf->ensure_color(encoding, range);
+    }
+
+    void Texture::destroy_gl() noexcept {
+        if (!renderer || is_dmabuf) {
+            return;
+        }
+        if (tex != 0) {
+            const auto guard = renderer->egl().make_current();
+            if (guard.is_valid()) {
+                glDeleteTextures(1, &tex);
+            }
             tex = 0;
-            image = EGL_NO_IMAGE_KHR;
         }
     }
 
-    void Texture::release_ref() noexcept {
-        if (ref_count > 1) {
-            --ref_count;
-            return;
-        }
-        ref_count = 0;
-        if (has_addon) {
-            wlr_addon_finish(&buffer_addon);
-            has_addon = false;
-        }
-        buffer = nullptr;
+    void Texture::destroy() noexcept {
         destroy_gl();
+        dmabuf = nullptr;
         if (renderer) {
             renderer->untrack_texture(this);
             renderer = nullptr;
+        }
+        if (wlr_buffer* buf = locked_buffer) {
+            locked_buffer = nullptr;
+            wlr_buffer_unlock(buf);
         }
         delete this;
     }

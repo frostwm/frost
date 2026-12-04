@@ -13,6 +13,7 @@
 namespace frost::render {
 
     class Renderer;
+    struct DmabufBuffer;
     struct Texture;
 
     struct RenderTarget {
@@ -67,6 +68,8 @@ namespace frost::render {
         [[nodiscard]] RenderTarget* get_or_create_target(wlr_buffer* buffer);
         void track_texture(Texture* tex);
         void untrack_texture(Texture* tex) noexcept;
+        void track_dmabuf_buffer(DmabufBuffer* db);
+        void untrack_dmabuf_buffer(DmabufBuffer* db) noexcept;
         void untrack_target(RenderTarget* target) noexcept;
 
         void bind_fbo(GLuint fbo) noexcept;
@@ -107,6 +110,7 @@ namespace frost::render {
         GLuint m_quad_vao = 0;
 
         std::vector<Texture*> m_textures;
+        std::vector<DmabufBuffer*> m_dmabuf_buffers;
         std::vector<RenderTarget*> m_targets;
     };
 

@@ -367,7 +367,8 @@ namespace frost::render {
         }
 
         auto* tex = Texture::from_wlr(options.texture);
-        if (!tex || tex->tex == 0 || tex->base.width == 0 || tex->base.height == 0) {
+        const GLuint gl_tex = tex ? tex->gl_tex() : 0;
+        if (!tex || gl_tex == 0 || tex->base.width == 0 || tex->base.height == 0) {
             return;
         }
 
@@ -454,7 +455,7 @@ namespace frost::render {
 
         const GLint filter = (options.filter_mode == WLR_SCALE_FILTER_NEAREST) ? GL_NEAREST : GL_LINEAR;
         glActiveTexture(GL_TEXTURE0);
-        glBindTexture(tex->target, tex->tex);
+        glBindTexture(tex->target, gl_tex);
         glTexParameteri(tex->target, GL_TEXTURE_MIN_FILTER, filter);
         glTexParameteri(tex->target, GL_TEXTURE_MAG_FILTER, filter);
 
