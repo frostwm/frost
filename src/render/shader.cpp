@@ -207,36 +207,19 @@ namespace frost::render {
 
     void ShaderCache::destroy() noexcept {
         const bool has_ctx = eglGetCurrentContext() != EGL_NO_CONTEXT;
-        if (m_rect.program != 0) {
-            if (has_ctx) {
-                glDeleteProgram(m_rect.program);
+        auto release = [has_ctx](auto& prog) noexcept {
+            if (prog.program != 0) {
+                if (has_ctx) {
+                    glDeleteProgram(prog.program);
+                }
+                prog = {};
             }
-            m_rect = {};
-        }
-        if (m_border.program != 0) {
-            if (has_ctx) {
-                glDeleteProgram(m_border.program);
-            }
-            m_border = {};
-        }
-        if (m_tex_2d.program != 0) {
-            if (has_ctx) {
-                glDeleteProgram(m_tex_2d.program);
-            }
-            m_tex_2d = {};
-        }
-        if (m_tex_oes.program != 0) {
-            if (has_ctx) {
-                glDeleteProgram(m_tex_oes.program);
-            }
-            m_tex_oes = {};
-        }
-        if (m_output_encode.program != 0) {
-            if (has_ctx) {
-                glDeleteProgram(m_output_encode.program);
-            }
-            m_output_encode = {};
-        }
+        };
+        release(m_rect);
+        release(m_border);
+        release(m_tex_2d);
+        release(m_tex_oes);
+        release(m_output_encode);
     }
 
 }
