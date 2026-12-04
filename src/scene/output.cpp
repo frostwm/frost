@@ -891,10 +891,11 @@ namespace frost::scene {
                     bool sync_ok = true;
                     wlr_drm_syncobj_timeline* wait_timeline = nullptr;
                     uint64_t wait_point = 0;
-                    if (wlr_surface* surf = top.buffer->surface()) {
-                        scanout_candidate_surface = surf;
-                        if (auto* sync_state = wlr_linux_drm_syncobj_v1_get_surface_state(surf);
-                            sync_state && sync_state->acquire_timeline) {
+                    wlr_linux_drm_syncobj_surface_v1_state* sync_state = nullptr;
+                    scanout_candidate_surface = top.buffer->surface();
+                    if (scanout_candidate_surface) {
+                        sync_state = wlr_linux_drm_syncobj_v1_get_surface_state(scanout_candidate_surface);
+                        if (sync_state && sync_state->acquire_timeline) {
                             if (m_output->backend && m_output->backend->features.timeline) {
                                 wait_timeline = sync_state->acquire_timeline;
                                 wait_point = sync_state->acquire_point;
@@ -926,13 +927,11 @@ namespace frost::scene {
                                     m_pending_out_point = m_out_point;
                                 }
                                 note_scanout_candidate(scanout_candidate_surface);
-                                if (wlr_surface* surf = top.buffer->surface()) {
-                                    wlr_presentation_surface_scanned_out_on_output(surf, m_output);
-                                    if (set_signal_timeline) {
-                                        if (auto* sync_state = wlr_linux_drm_syncobj_v1_get_surface_state(surf)) {
-                                            wlr_linux_drm_syncobj_v1_state_add_release_point(
-                                                sync_state, m_out_timeline, m_out_point, m_output->event_loop);
-                                        }
+                                if (scanout_candidate_surface) {
+                                    wlr_presentation_surface_scanned_out_on_output(scanout_candidate_surface, m_output);
+                                    if (set_signal_timeline && sync_state) {
+                                        wlr_linux_drm_syncobj_v1_state_add_release_point(
+                                            sync_state, m_out_timeline, m_out_point, m_output->event_loop);
                                     }
                                 }
                                 m_prev_scanout = true;
