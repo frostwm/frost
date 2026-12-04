@@ -3,10 +3,32 @@
 #include "frost/wlroots.hpp"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
+#include <string_view>
 #include <utility>
 
 namespace frost {
+
+    inline constexpr auto output_transform_table = std::to_array<std::pair<std::string_view, wl_output_transform>>({
+        {"normal", WL_OUTPUT_TRANSFORM_NORMAL},
+        {"90", WL_OUTPUT_TRANSFORM_90},
+        {"180", WL_OUTPUT_TRANSFORM_180},
+        {"270", WL_OUTPUT_TRANSFORM_270},
+        {"flipped", WL_OUTPUT_TRANSFORM_FLIPPED},
+        {"flipped-90", WL_OUTPUT_TRANSFORM_FLIPPED_90},
+        {"flipped-180", WL_OUTPUT_TRANSFORM_FLIPPED_180},
+        {"flipped-270", WL_OUTPUT_TRANSFORM_FLIPPED_270},
+    });
+
+    [[nodiscard]] constexpr std::string_view output_transform_name(wl_output_transform transform) noexcept {
+        for (const auto& [name, val] : output_transform_table) {
+            if (val == transform) {
+                return name;
+            }
+        }
+        return "normal";
+    }
 
     [[nodiscard]] inline bool primaries_equal(const wlr_color_primaries& a, const wlr_color_primaries& b) noexcept {
         constexpr float eps = 1e-4f;

@@ -1,5 +1,6 @@
 #include "frost/config.hpp"
 #include "frost/log.hpp"
+#include "frost/util.hpp"
 
 #include <kdl/kdl.h>
 #include <kdlpp.h>
@@ -541,17 +542,6 @@ namespace frost {
 
             out = OutputMode{.width = width, .height = height, .refresh_mhz = refresh_mhz};
         }
-
-        constexpr auto output_transform_table = std::to_array<std::pair<std::string_view, wl_output_transform>>({
-            {"normal", WL_OUTPUT_TRANSFORM_NORMAL},
-            {"90", WL_OUTPUT_TRANSFORM_90},
-            {"180", WL_OUTPUT_TRANSFORM_180},
-            {"270", WL_OUTPUT_TRANSFORM_270},
-            {"flipped", WL_OUTPUT_TRANSFORM_FLIPPED},
-            {"flipped-90", WL_OUTPUT_TRANSFORM_FLIPPED_90},
-            {"flipped-180", WL_OUTPUT_TRANSFORM_FLIPPED_180},
-            {"flipped-270", WL_OUTPUT_TRANSFORM_FLIPPED_270},
-        });
 
         void parse_output_position(const kdl::Node& node, std::optional<OutputPosition>& out) {
             const auto& args = node.args();

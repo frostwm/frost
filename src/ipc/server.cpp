@@ -42,28 +42,6 @@ namespace frost::ipc {
             return dump_json(json{{"ok", false}, {"error", message}});
         }
 
-        std::string_view transform_to_string(wl_output_transform transform) noexcept {
-            switch (transform) {
-                case WL_OUTPUT_TRANSFORM_NORMAL:
-                    return "normal";
-                case WL_OUTPUT_TRANSFORM_90:
-                    return "90";
-                case WL_OUTPUT_TRANSFORM_180:
-                    return "180";
-                case WL_OUTPUT_TRANSFORM_270:
-                    return "270";
-                case WL_OUTPUT_TRANSFORM_FLIPPED:
-                    return "flipped";
-                case WL_OUTPUT_TRANSFORM_FLIPPED_90:
-                    return "flipped-90";
-                case WL_OUTPUT_TRANSFORM_FLIPPED_180:
-                    return "flipped-180";
-                case WL_OUTPUT_TRANSFORM_FLIPPED_270:
-                    return "flipped-270";
-            }
-            return "normal";
-        }
-
         json output_to_json(const Output* output, const Compositor& compositor) {
             const wlr_output* raw = output->raw();
             const wlr_box box = output->layout_box();
@@ -78,7 +56,7 @@ namespace frost::ipc {
             if (enabled && box.width > 0 && box.height > 0) {
                 logical = {
                     {"x", box.x},           {"y", box.y},          {"width", box.width},
-                    {"height", box.height}, {"scale", raw->scale}, {"transform", transform_to_string(raw->transform)},
+                    {"height", box.height}, {"scale", raw->scale}, {"transform", output_transform_name(raw->transform)},
                 };
             }
 
