@@ -17,6 +17,11 @@ namespace frost::render {
         bool can_read_pixels = true;
         bool requires_bgra_ext = false;
         bool requires_float_ext = false;
+
+        [[nodiscard]] constexpr GLint fbo_internal_format() const noexcept {
+            return requires_bgra_ext ? GL_RGBA8 : gl_internal_format;
+        }
+        [[nodiscard]] constexpr GLenum fbo_format() const noexcept { return requires_bgra_ext ? GL_RGBA : gl_format; }
     };
 
     [[nodiscard]] const PixelFormat* find_pixel_format(uint32_t drm_format) noexcept;

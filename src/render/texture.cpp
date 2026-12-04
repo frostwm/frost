@@ -219,11 +219,10 @@ namespace frost::render {
             if (!direct_ok) {
                 while (glGetError() != GL_NO_ERROR) {
                 }
-                const GLint fbo_internal = fmt->requires_bgra_ext ? GL_RGBA8 : fmt->gl_internal_format;
-                const GLenum fbo_fmt = fmt->requires_bgra_ext ? GL_RGBA : fmt->gl_format;
                 glGenTextures(1, &tmp_tex);
                 glBindTexture(GL_TEXTURE_2D, tmp_tex);
-                glTexImage2D(GL_TEXTURE_2D, 0, fbo_internal, src.width, src.height, 0, fbo_fmt, fmt->gl_type, nullptr);
+                glTexImage2D(GL_TEXTURE_2D, 0, fmt->fbo_internal_format(), src.width, src.height, 0, fmt->fbo_format(),
+                             fmt->gl_type, nullptr);
                 glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
                 glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
                 glBindTexture(GL_TEXTURE_2D, 0);

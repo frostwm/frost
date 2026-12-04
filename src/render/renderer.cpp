@@ -319,8 +319,8 @@ namespace frost::render {
             return nullptr;
         }
 
-        const GLint fbo_internal = fmt->requires_bgra_ext ? GL_RGBA8 : fmt->gl_internal_format;
-        const GLenum fbo_fmt = fmt->requires_bgra_ext ? GL_RGBA : fmt->gl_format;
+        const GLint fbo_internal = fmt->fbo_internal_format();
+        const GLenum fbo_fmt = fmt->fbo_format();
 
         GLuint tex = 0;
         GLuint fbo = 0;
