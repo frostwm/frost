@@ -38,35 +38,43 @@ namespace frost::render {
         };
         constexpr std::string_view k_output_encode_frag(k_output_encode_frag_data, sizeof(k_output_encode_frag_data));
 
+        constexpr char k_rounded_box_data[] = {
+#embed "../../resources/shaders/rounded_box.glsl"
+        };
+        constexpr std::string_view k_rounded_box(k_rounded_box_data, sizeof(k_rounded_box_data));
+
     }
 
     ShaderCache::~ShaderCache() {
         destroy();
     }
 
-    GLuint ShaderCache::compile(GLenum type, std::string_view prefix, std::string_view src) {
+    GLuint ShaderCache::compile(GLenum type, std::string_view prefix, std::string_view src, std::string_view suffix) {
         const GLuint shader = glCreateShader(type);
         if (shader == 0) {
             return 0;
         }
 
         std::string combined;
+        combined.reserve(src.size() + prefix.size() + suffix.size() + 2);
         if (prefix.empty()) {
             combined.assign(src);
         } else {
             const size_t first_nl = src.find('\n');
             if (first_nl != std::string_view::npos && src.starts_with("#version")) {
-                combined.reserve(src.size() + prefix.size() + 1);
                 combined.append(src.substr(0, first_nl + 1));
                 combined.append(prefix);
                 combined.push_back('\n');
                 combined.append(src.substr(first_nl + 1));
             } else {
-                combined.reserve(src.size() + prefix.size() + 1);
                 combined.append(prefix);
                 combined.push_back('\n');
                 combined.append(src);
             }
+        }
+        if (!suffix.empty()) {
+            combined.push_back('\n');
+            combined.append(suffix);
         }
 
         const GLchar* ptr = combined.c_str();
@@ -113,9 +121,9 @@ namespace frost::render {
 
     bool ShaderCache::init(const GlExtensions& gl_exts) {
         auto compile_program = [](std::string_view vert_src, std::string_view frag_src,
-                                  std::string_view frag_prefix = "") -> GLuint {
+                                  std::string_view frag_prefix = "", std::string_view frag_suffix = "") -> GLuint {
             const GLuint v = compile(GL_VERTEX_SHADER, "", vert_src);
-            const GLuint f = compile(GL_FRAGMENT_SHADER, frag_prefix, frag_src);
+            const GLuint f = compile(GL_FRAGMENT_SHADER, frag_prefix, frag_src, frag_suffix);
             if (v == 0 || f == 0) {
                 glDeleteShader(v);
                 glDeleteShader(f);
@@ -128,7 +136,7 @@ namespace frost::render {
         };
 
         auto build_tex = [&](TexProgram& dst, std::string_view frag_prefix) -> bool {
-            dst.program = compile_program(k_tex_vert, k_tex_frag, frag_prefix);
+            dst.program = compile_program(k_tex_vert, k_tex_frag, frag_prefix, k_rounded_box);
             if (dst.program == 0) {
                 return false;
             }
@@ -149,7 +157,7 @@ namespace frost::render {
             return true;
         };
 
-        m_rect.program = compile_program(k_rect_vert, k_rect_frag);
+        m_rect.program = compile_program(k_rect_vert, k_rect_frag, "", k_rounded_box);
         if (m_rect.program == 0) {
             return false;
         }
@@ -160,7 +168,7 @@ namespace frost::render {
         m_rect.u_round_radius = glGetUniformLocation(m_rect.program, "u_round_radius");
         m_rect.u_round_power = glGetUniformLocation(m_rect.program, "u_round_power");
 
-        m_border.program = compile_program(k_rect_vert, k_border_frag);
+        m_border.program = compile_program(k_rect_vert, k_border_frag, "", k_rounded_box);
         if (m_border.program == 0) {
             return false;
         }

@@ -76,7 +76,8 @@ namespace frost::render {
         [[nodiscard]] bool has_tex_oes() const noexcept { return m_tex_oes.program != 0; }
 
     private:
-        [[nodiscard]] static GLuint compile(GLenum type, std::string_view prefix, std::string_view src);
+        [[nodiscard]] static GLuint compile(GLenum type, std::string_view prefix, std::string_view src,
+                                            std::string_view suffix = "");
         [[nodiscard]] static GLuint link(GLuint vert, GLuint frag);
 
         RectProgram m_rect{};
