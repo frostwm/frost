@@ -2,6 +2,7 @@
 #include "frost/compositor.hpp"
 #include "frost/log.hpp"
 #include "frost/output.hpp"
+#include "frost/util.hpp"
 
 #include <nlohmann/json.hpp>
 
@@ -346,7 +347,7 @@ namespace frost::ipc {
     }
 
     void Server::remove_client(Client* client) {
-        std::erase_if(m_clients, [client](const auto& c) { return c.get() == client; });
+        erase_unique_ptr(m_clients, client);
     }
 
     bool Server::flush_write(Client* client) {
