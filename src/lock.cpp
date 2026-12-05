@@ -41,6 +41,8 @@ namespace frost {
             m_compositor.scene().update_lock_background(m_compositor.outputs());
             m_compositor.cancel_exit_dialog();
             m_compositor.cancel_animations();
+            m_compositor.input().cursor().cancel_grab();
+            m_compositor.input().cursor().clear_button_grab();
             m_compositor.input().seat().cancel_drag();
             m_compositor.refocus();
         }
