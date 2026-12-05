@@ -418,7 +418,7 @@ namespace frost {
         };
 
         configure(true);
-        set_usable_area(usable_area);
+        m_usable_area = usable_area;
         configure(false);
 
         m_compositor.update_popup_positions();

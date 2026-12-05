@@ -60,10 +60,6 @@ namespace frost {
         [[nodiscard]] scene::Tree* scene_tree() const noexcept { return m_scene_tree; }
         [[nodiscard]] virtual wlr_surface* surface() const noexcept = 0;
         [[nodiscard]] virtual wlr_xwayland_surface* xwayland_surface() const noexcept { return nullptr; }
-        [[nodiscard]] std::string_view title() const noexcept { return m_title; }
-        [[nodiscard]] std::string_view app_id() const noexcept { return m_app_id; }
-        [[nodiscard]] std::string_view tag() const noexcept { return m_tag; }
-        [[nodiscard]] std::string_view description() const noexcept { return m_description; }
         [[nodiscard]] bool is_maximized() const noexcept { return m_maximized; }
         [[nodiscard]] bool is_fullscreen() const noexcept { return m_fullscreen; }
         [[nodiscard]] bool is_floating() const noexcept { return !m_fullscreen && !m_maximized && m_floating; }

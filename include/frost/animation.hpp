@@ -133,7 +133,6 @@ namespace frost {
         void cancel() noexcept;
 
         [[nodiscard]] bool is_active() const noexcept { return m_animating; }
-        [[nodiscard]] bool is_swiping() const noexcept { return m_swiping; }
         [[nodiscard]] bool is_busy() const noexcept { return m_animating || m_swiping; }
 
     private:

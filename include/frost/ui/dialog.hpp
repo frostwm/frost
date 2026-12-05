@@ -23,9 +23,6 @@ namespace frost::ui {
 
         [[nodiscard]] bool is_open() const noexcept { return m_state == State::Showing || m_state == State::Visible; }
         [[nodiscard]] bool is_visible() const noexcept { return m_state != State::Hidden; }
-        [[nodiscard]] bool is_animating() const noexcept {
-            return m_state == State::Showing || m_state == State::Hiding;
-        }
 
         bool show();
         bool hide(bool immediate = false);
@@ -34,6 +31,10 @@ namespace frost::ui {
         void snap();
 
     private:
+        [[nodiscard]] bool is_animating() const noexcept {
+            return m_state == State::Showing || m_state == State::Hiding;
+        }
+
         enum class State : uint8_t {
             Hidden,
             Showing,

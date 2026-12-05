@@ -197,7 +197,6 @@ namespace frost {
         [[nodiscard]] std::span<const EnvironmentVariable> environment() const noexcept { return m_environment; }
         [[nodiscard]] std::span<const Action> autostart() const noexcept { return m_autostart; }
         [[nodiscard]] std::span<const Keybind> keybinds() const noexcept { return m_keybinds; }
-        [[nodiscard]] const std::filesystem::path& path() const noexcept { return m_path; }
 
         void set_on_reload(std::move_only_function<void()> callback) { m_on_reload = std::move(callback); }
         bool reload();

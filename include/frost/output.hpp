@@ -28,7 +28,6 @@ namespace frost {
         [[nodiscard]] Compositor& compositor() const noexcept { return m_compositor; }
         [[nodiscard]] wlr_output* raw() const noexcept { return m_wlr_output; }
         [[nodiscard]] const wlr_box& usable_area() const noexcept { return m_usable_area; }
-        void set_usable_area(const wlr_box& area) noexcept { m_usable_area = area; }
 
         [[nodiscard]] bool matches(const wlr_output* wlr_out) const noexcept { return m_wlr_output == wlr_out; }
         [[nodiscard]] bool is_enabled() const noexcept { return m_wlr_output->enabled; }

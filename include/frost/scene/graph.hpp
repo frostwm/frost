@@ -202,8 +202,6 @@ namespace frost::scene {
         [[nodiscard]] wlr_buffer* raw_buffer() const noexcept { return m_buffer; }
         [[nodiscard]] wlr_surface* surface() const noexcept { return m_surface; }
         [[nodiscard]] const wlr_fbox& src_box() const noexcept { return m_src_box; }
-        [[nodiscard]] int dst_width() const noexcept { return m_dst_width; }
-        [[nodiscard]] int dst_height() const noexcept { return m_dst_height; }
         [[nodiscard]] int effective_width() const noexcept {
             if (m_dst_width > 0) {
                 return m_dst_width;
