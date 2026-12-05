@@ -754,15 +754,7 @@ namespace frost::scene {
         if (!event || !event->damage || !m_output || !m_output->enabled) {
             return;
         }
-        int eff_px_w = 0;
-        int eff_px_h = 0;
-        wlr_output_transformed_resolution(m_output, &eff_px_w, &eff_px_h);
-        pixman_region32_t damage;
-        pixman_region32_init(&damage);
-        wlr_region_transform(&damage, const_cast<pixman_region32_t*>(event->damage),
-                             wlr_output_transform_invert(m_output->transform), eff_px_w, eff_px_h);
-        wlr_damage_ring_add(&m_damage_ring, &damage);
-        pixman_region32_fini(&damage);
+        wlr_damage_ring_add(&m_damage_ring, event->damage);
         wlr_output_schedule_frame(m_output);
     }
 
