@@ -39,7 +39,6 @@ namespace frost::input {
         wlr_keyboard* m_wlr_keyboard = nullptr;
         KeyboardConfig m_config{};
         bool m_is_virtual = false;
-        bool m_numlock = false;
         std::vector<uint32_t> m_consumed_keycodes;
 
         wl_event_source* m_repeat_timer = nullptr;

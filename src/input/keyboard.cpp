@@ -94,10 +94,10 @@ namespace frost::input {
             }
         }
 
+        const bool numlock_changed = m_config.numlock != config.numlock;
         m_config = config;
 
-        if (m_wlr_keyboard->keymap && (m_numlock != config.numlock || (keymap_updated && config.numlock))) {
-            m_numlock = config.numlock;
+        if (m_wlr_keyboard->keymap && (numlock_changed || (keymap_updated && config.numlock))) {
             const xkb_mod_index_t idx = xkb_keymap_mod_get_index(m_wlr_keyboard->keymap, XKB_MOD_NAME_NUM);
             if (idx != XKB_MOD_INVALID) {
                 const uint32_t mask = 1u << idx;
