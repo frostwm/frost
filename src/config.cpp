@@ -1058,6 +1058,10 @@ namespace frost {
             log_error("config file does not exist: {}", m_path.c_str());
             return false;
         }
+        if (std::filesystem::is_directory(m_path, ec)) {
+            log_error("config path is a directory: {}", m_path.c_str());
+            return false;
+        }
 
         std::ifstream file(m_path, std::ios::binary);
         if (!file.is_open()) {
@@ -1065,7 +1069,15 @@ namespace frost {
             return false;
         }
 
-        std::string content((std::istreambuf_iterator<char>(file)), std::istreambuf_iterator<char>());
+        std::string content;
+        std::array<char, 4096> buf{};
+        while (file.read(buf.data(), static_cast<std::streamsize>(buf.size())) || file.gcount() > 0) {
+            content.append(buf.data(), static_cast<size_t>(file.gcount()));
+        }
+        if (file.bad()) {
+            log_error("failed to read config file: {}", m_path.c_str());
+            return false;
+        }
         return load_from_string(content, m_path.c_str());
     }
 
