@@ -281,19 +281,17 @@ namespace frost::ipc {
             }
 
             if (client->write_buf.empty()) {
+                std::optional<std::string_view> line;
                 if (const size_t nl = client->read_buf.find('\n'); nl != std::string::npos) {
-                    std::string line = client->read_buf.substr(0, nl);
-                    if (!line.empty() && line.back() == '\r') {
-                        line.pop_back();
-                    }
-                    client->read_buf.clear();
-                    client->write_buf = handle_request(line);
-                    client->write_buf.push_back('\n');
+                    line = std::string_view(client->read_buf).substr(0, nl);
                 } else if (eof && !client->read_buf.empty()) {
-                    if (client->read_buf.back() == '\r') {
-                        client->read_buf.pop_back();
+                    line = std::string_view(client->read_buf);
+                }
+                if (line) {
+                    if (!line->empty() && line->back() == '\r') {
+                        line->remove_suffix(1);
                     }
-                    client->write_buf = handle_request(client->read_buf);
+                    client->write_buf = handle_request(*line);
                     client->write_buf.push_back('\n');
                     client->read_buf.clear();
                 }
