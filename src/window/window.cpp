@@ -228,10 +228,13 @@ namespace frost {
             restore_floating_box();
             if (m_workspace) {
                 m_workspace->arrange();
+            } else {
+                update_borders();
             }
             m_compositor.refocus();
+        } else {
+            update_borders();
         }
-        update_borders();
     }
 
     void Window::set_floating_in_grab(bool floating, const wlr_box& box) noexcept {
