@@ -1,5 +1,60 @@
 # Changelog
 
+## [0.12.0](https://github.com/frostwm/frost/compare/v0.11.0...v0.12.0) (2026-12-05)
+
+
+### Features
+
+* add bash, fish, and zsh shell completions ([f73b6f8](https://github.com/frostwm/frost/commit/f73b6f86605e7cdb13d47ff81feb3ea15bfc9258))
+* add exit confirmation dialog and skip-confirmation quit option ([c3196b5](https://github.com/frostwm/frost/commit/c3196b59640cfe1a93cc685bfd7d0bd873622218))
+* add native GLES3 renderer and scene graph ([ee7d89c](https://github.com/frostwm/frost/commit/ee7d89c2e39c56b235c6a4a5bfaaa7c01fda7bfa))
+* add rounded window corners and SDF borders ([85a2be4](https://github.com/frostwm/frost/commit/85a2be413bda6eee4e78914ec516417c19d6dead))
+
+
+### Bug Fixes
+
+* account for clip offset in scene surface coordinates ([839815f](https://github.com/frostwm/frost/commit/839815f3f1861128b5bff50ad368b1b7a8dfe666))
+* avoid double-transforming output damage on transformed outputs ([648915a](https://github.com/frostwm/frost/commit/648915ab85f42f865c23d596aa50d07427aa8e62))
+* cancel active cursor and button grabs on session lock ([b7398c7](https://github.com/frostwm/frost/commit/b7398c7c18a6cd7086fdade3a10ee596688b312f))
+* lock dmabuf textures and unwrap client buffer for direct scanout ([d56989e](https://github.com/frostwm/frost/commit/d56989e2ed75cf7070a08011939cc97a62e8a5d7))
+* normalize PQ EOTF luminance to SDR reference white ([06c005e](https://github.com/frostwm/frost/commit/06c005e9c4df3517f734e68b9162a8a5caa2b326))
+* preserve active keyboard on device removal ([03527af](https://github.com/frostwm/frost/commit/03527affb7cd25fac3cabe8f22041cbcfc87e130))
+* validate config paths and handle read errors ([ae0b82a](https://github.com/frostwm/frost/commit/ae0b82a271a88f4b839f0e9889c9a14fc610c780))
+
+
+### Performance Improvements
+
+* avoid redundant border updates in set_floating ([ae99303](https://github.com/frostwm/frost/commit/ae99303b2a5c29aecac0a451de27f83ff2aee915))
+* avoid redundant popup updates during multi-output restacks ([bb026c8](https://github.com/frostwm/frost/commit/bb026c8c81c2ec06122d42b0f8a5ba97d1496b3d))
+
+
+### Refactoring
+
+* add FBO format helpers on PixelFormat ([29a2165](https://github.com/frostwm/frost/commit/29a2165ccebd4dc593c68a7a79b8fffb15c70a1a))
+* deduplicate program cleanup in ShaderCache::destroy ([51f4b3b](https://github.com/frostwm/frost/commit/51f4b3b365f5650e11afd8990a458366de6843a1))
+* deduplicate request framing in IPC server ([199acee](https://github.com/frostwm/frost/commit/199aceef6537ea218ac186f3bcaf35f514a9cdc6))
+* deduplicate sd_rounded_box across fragment shaders ([1d377eb](https://github.com/frostwm/frost/commit/1d377eb9a413936e0623a612e00c56ebb4c3a937))
+* deduplicate split sizing and solitary box helpers in layout ([4144db7](https://github.com/frostwm/frost/commit/4144db75c08a05fac6ef529bc202d26498f19874))
+* deduplicate window centering calculation ([fcab3c6](https://github.com/frostwm/frost/commit/fcab3c6882ca224a611b33f593e1f38a7d7bb68e))
+* derive numlock changes from keyboard config ([bd28329](https://github.com/frostwm/frost/commit/bd28329f4afe3e0bd6a83546143fda37a961e202))
+* remove redundant member resets in destructors ([8f01c9f](https://github.com/frostwm/frost/commit/8f01c9ffd427b4170fbbaabf48179c9e364a610e))
+* remove unused public getters and tighten internal visibility ([572118e](https://github.com/frostwm/frost/commit/572118e2f0018f63d59cde484462659c56b57ad9))
+* remove unused renderer state and timer stub ([d29c235](https://github.com/frostwm/frost/commit/d29c23582830f6786e3eaef9f30b358600bbd59a))
+* return Output reference from Layer::output ([c800c12](https://github.com/frostwm/frost/commit/c800c129a43d747e60b0a3c245a017d4d65986c2))
+* reuse scanout surface and sync state lookup in SceneOutput ([c28c1fe](https://github.com/frostwm/frost/commit/c28c1fe62fb5ff0b668bf8743fed2d2cefe0507e))
+* share output transform name table between config and IPC ([1562c7a](https://github.com/frostwm/frost/commit/1562c7a4b59e111994e2103a5b5d45d16d6d93ac))
+* use erase_unique_ptr in IPC server client removal ([8091404](https://github.com/frostwm/frost/commit/809140463ed6b1b63e6d9e0b07ecac8b475dc70a))
+
+
+### Documentation
+
+* add gallery, acknowledgements, and license to README ([484b11c](https://github.com/frostwm/frost/commit/484b11cb8770cdcf753c86089f65f902e9cd2cef))
+
+
+### Build System
+
+* use system nlohmann_json package instead of FetchContent ([e1ed174](https://github.com/frostwm/frost/commit/e1ed17439e066758ba05d2ea90f05bbd371c039b))
+
 ## [0.11.0](https://github.com/frostwm/frost/compare/v0.10.1...v0.11.0) (2026-11-29)
 
 
