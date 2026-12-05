@@ -86,7 +86,8 @@ namespace frost {
     }
 
     void Input::remove_keyboard(input::Keyboard* keyboard) {
-        if (erase_unique_ptr(m_keyboards, keyboard)) {
+        const bool was_active = keyboard && m_seat->keyboard() == keyboard->raw();
+        if (erase_unique_ptr(m_keyboards, keyboard) && was_active) {
             auto it = std::ranges::find_if(std::views::reverse(m_keyboards),
                                            [](const auto& kb) { return kb->raw()->keymap != nullptr; });
             m_seat->set_keyboard(
