@@ -18,7 +18,6 @@ namespace frost::render {
 
     struct RenderTarget {
         Renderer* renderer = nullptr;
-        wlr_buffer* buffer = nullptr;
         wlr_addon addon{};
 
         GLuint fbo = 0;
@@ -27,7 +26,6 @@ namespace frost::render {
         GLuint linear_fbo = 0;
         GLuint linear_tex = 0;
         EGLImageKHR image = EGL_NO_IMAGE_KHR;
-        uint32_t drm_format = 0;
         int width = 0;
         int height = 0;
         bool is_shm_backing = false;
@@ -93,7 +91,6 @@ namespace frost::render {
         static wlr_texture* impl_texture_from_buffer(wlr_renderer* r, wlr_buffer* buffer);
         static wlr_render_pass* impl_begin_buffer_pass(wlr_renderer* r, wlr_buffer* buffer,
                                                        const wlr_buffer_pass_options* options);
-        static wlr_render_timer* impl_render_timer_create(wlr_renderer* r);
 
         struct WlrAdapter {
             wlr_renderer base{};

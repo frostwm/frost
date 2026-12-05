@@ -7,25 +7,6 @@ namespace frost::render {
 
     namespace {
 
-        struct RenderTimer {
-            wlr_render_timer base{};
-        };
-        static_assert(std::is_standard_layout_v<RenderTimer>);
-
-        int timer_get_duration_ns(wlr_render_timer* /*timer*/) {
-            return -1;
-        }
-
-        void timer_destroy(wlr_render_timer* wlr_timer) {
-            auto* timer = reinterpret_cast<RenderTimer*>(wlr_timer);
-            delete timer;
-        }
-
-        constexpr wlr_render_timer_impl k_timer_impl = {
-            .get_duration_ns = timer_get_duration_ns,
-            .destroy = timer_destroy,
-        };
-
         void target_addon_destroy(wlr_addon* addon) {
             auto* target = wl_container_of(addon, static_cast<RenderTarget*>(nullptr), addon);
             target->destroy();
@@ -104,15 +85,9 @@ namespace frost::render {
         if (renderer) {
             const auto guard = renderer->egl().make_current();
             if (guard.is_valid()) {
-                if ((renderer->gl_state().fbo == fbo && fbo != 0) ||
-                    (renderer->gl_state().fbo == linear_fbo && linear_fbo != 0)) {
+                release_linear_fbo();
+                if (renderer->gl_state().fbo == fbo && fbo != 0) {
                     renderer->bind_fbo(0);
-                }
-                if (linear_fbo != 0) {
-                    glDeleteFramebuffers(1, &linear_fbo);
-                }
-                if (linear_tex != 0) {
-                    glDeleteTextures(1, &linear_tex);
                 }
                 if (fbo != 0) {
                     glDeleteFramebuffers(1, &fbo);
@@ -216,7 +191,7 @@ namespace frost::render {
             .get_drm_fd = &Renderer::impl_get_drm_fd,
             .texture_from_buffer = &Renderer::impl_texture_from_buffer,
             .begin_buffer_pass = &Renderer::impl_begin_buffer_pass,
-            .render_timer_create = &Renderer::impl_render_timer_create,
+            .render_timer_create = nullptr,
         };
 
         uint32_t render_caps = WLR_BUFFER_CAP_DATA_PTR;
@@ -290,11 +265,9 @@ namespace frost::render {
 
             auto* target = new RenderTarget();
             target->renderer = this;
-            target->buffer = buffer;
             target->fbo = fbo;
             target->rbo = rbo;
             target->image = image;
-            target->drm_format = dmabuf.format;
             target->width = buffer->width;
             target->height = buffer->height;
             target->is_shm_backing = false;
@@ -386,10 +359,8 @@ namespace frost::render {
 
         auto* target = new RenderTarget();
         target->renderer = this;
-        target->buffer = buffer;
         target->fbo = fbo;
         target->tex = tex;
-        target->drm_format = drm_fmt;
         target->width = buffer->width;
         target->height = buffer->height;
         target->is_shm_backing = true;
@@ -523,12 +494,6 @@ namespace frost::render {
         auto* self = from_wlr(r);
         auto* pass = Pass::begin(*self, buffer, options);
         return pass ? &pass->base : nullptr;
-    }
-
-    wlr_render_timer* Renderer::impl_render_timer_create(wlr_renderer* /*r*/) {
-        auto* timer = new RenderTimer();
-        timer->base.impl = &k_timer_impl;
-        return &timer->base;
     }
 
 }
