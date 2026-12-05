@@ -46,8 +46,7 @@ namespace frost {
         [[nodiscard]] Window* resolve_modal(Window* window) const noexcept;
 
         void arrange();
-        void restack();
-        void swap_windows(Window* a, Window* b);
+        void restack(bool update_popups = true);
         void swap_tiled_at(Window* window, double cursor_x, double cursor_y);
         [[nodiscard]] bool swap_window_in_direction(Direction direction);
         [[nodiscard]] Window* window_in_direction(Direction direction) const;
@@ -67,6 +66,7 @@ namespace frost {
         [[nodiscard]] layout::Context layout_context() const noexcept;
 
     private:
+        void swap_windows(Window* a, Window* b);
         void sync_layout();
 
         uint32_t m_id = 1;

@@ -790,7 +790,7 @@ namespace frost {
 
     void Compositor::restack_windows() {
         for (const auto& out : outputs()) {
-            out->active_workspace().restack();
+            out->active_workspace().restack(false);
         }
         update_popup_positions();
         if (m_input) {

@@ -202,7 +202,7 @@ namespace frost {
         m_layout->arrange(layout_context());
     }
 
-    void Workspace::restack() {
+    void Workspace::restack(bool update_popups) {
         const bool is_busy_output = m_output.animation().is_busy();
         Window* focused = resolve_modal(focused_window());
         Window* top_fullscreen = (focused && focused->is_fullscreen()) ? focused : nullptr;
@@ -331,7 +331,9 @@ namespace frost {
             apply_slide_clip(m_tree->x());
         }
 
-        m_output.compositor().update_popup_positions();
+        if (update_popups) {
+            m_output.compositor().update_popup_positions();
+        }
     }
 
     Window* Workspace::window_in_direction(Direction direction) const {
