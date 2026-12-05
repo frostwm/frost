@@ -46,7 +46,7 @@ vec3 eotf_pq(vec3 v) {
     vec3 p = pow(max(v, vec3(0.0)), vec3(1.0 / m2));
     vec3 num = max(p - c1, vec3(0.0));
     vec3 den = max(c2 - c3 * p, vec3(1e-6));
-    return pow(num / den, vec3(1.0 / m1));
+    return pow(num / den, vec3(1.0 / m1)) * (10000.0 / 203.0);
 }
 
 vec3 eotf_bt1886(vec3 v) {
