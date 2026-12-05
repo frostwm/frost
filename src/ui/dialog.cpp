@@ -40,7 +40,6 @@ namespace frost::ui {
             m_tree->destroy();
             m_tree = nullptr;
         }
-        m_cache.clear();
     }
 
     bool ExitDialog::show() {

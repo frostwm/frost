@@ -187,11 +187,9 @@ namespace frost::ipc {
         m_clients.clear();
         if (m_listen_source) {
             wl_event_source_remove(m_listen_source);
-            m_listen_source = nullptr;
         }
         if (m_listen_fd >= 0) {
             close(m_listen_fd);
-            m_listen_fd = -1;
         }
         if (!m_socket_path.empty()) {
             ::unlink(m_socket_path.c_str());
