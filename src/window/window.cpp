@@ -17,6 +17,15 @@ namespace frost {
             return out ? &out->active_workspace() : nullptr;
         }
 
+        [[nodiscard]] constexpr wlr_box centered_box(const wlr_box& area, int width, int height) noexcept {
+            return {
+                .x = area.x + ((area.width - width) / 2),
+                .y = area.y + ((area.height - height) / 2),
+                .width = width,
+                .height = height,
+            };
+        }
+
     }
 
     Window::Window(Compositor& compositor, const char* title, const char* app_id)
@@ -201,10 +210,8 @@ namespace frost {
                 wlr_box intersection{};
                 if (usable.width > 0 && usable.height > 0 &&
                     !wlr_box_intersection(&intersection, &m_floating_box, &usable)) {
-                    m_floating_box.width = std::min(m_floating_box.width, usable.width);
-                    m_floating_box.height = std::min(m_floating_box.height, usable.height);
-                    m_floating_box.x = usable.x + ((usable.width - m_floating_box.width) / 2);
-                    m_floating_box.y = usable.y + ((usable.height - m_floating_box.height) / 2);
+                    m_floating_box = centered_box(usable, std::min(m_floating_box.width, usable.width),
+                                                  std::min(m_floating_box.height, usable.height));
                 }
             }
             set_geometry(m_floating_box);
@@ -266,12 +273,7 @@ namespace frost {
             const bool keep_size = !m_maximized && !m_workspace->is_solitary() && cur.width > 0 && cur.height > 0;
             const int w = keep_size ? std::min(cur.width, usable.width) : std::max(1, (usable.width * 3) / 4);
             const int h = keep_size ? std::min(cur.height, usable.height) : std::max(1, (usable.height * 3) / 4);
-            m_floating_box = {
-                .x = usable.x + ((usable.width - w) / 2),
-                .y = usable.y + ((usable.height - h) / 2),
-                .width = w,
-                .height = h,
-            };
+            m_floating_box = centered_box(usable, w, h);
         }
         if (m_maximized) {
             m_maximized = false;
@@ -741,7 +743,8 @@ namespace frost {
             return;
         }
         m_placed = true;
-        set_position(area.x + ((area.width - box.width) / 2), area.y + ((area.height - box.height) / 2));
+        const wlr_box centered = centered_box(area, box.width, box.height);
+        set_position(centered.x, centered.y);
     }
 
     bool Window::is_grabbed() const noexcept {
