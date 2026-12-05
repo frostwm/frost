@@ -4,6 +4,7 @@
 #include "frost/wlroots.hpp"
 
 #include <algorithm>
+#include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <memory>
@@ -49,6 +50,24 @@ namespace frost::layout {
             .width = std::max(1, cell.width - (2 * bw)),
             .height = std::max(1, cell.height - (2 * bw)),
         };
+    }
+
+    [[nodiscard]] constexpr wlr_box solitary_box(const wlr_box& usable, const LayoutConfig& config) noexcept {
+        const WorkArea area = work_area(usable, config, true);
+        return inset_border(area.box, area.border_width);
+    }
+
+    struct SplitSizes {
+        int avail = 1;
+        int first = 1;
+        int second = 1;
+    };
+
+    [[nodiscard]] inline SplitSizes split_extent(int total, int inner_gap, float ratio) noexcept {
+        const int avail = std::max(1, total - inner_gap);
+        const int min_sz = std::min(50, avail / 2);
+        const int first = std::max(1, std::clamp(static_cast<int>(std::round(avail * ratio)), min_sz, avail - min_sz));
+        return {.avail = avail, .first = first, .second = std::max(1, avail - first)};
     }
 
     class ResizeSession {

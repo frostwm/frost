@@ -66,12 +66,11 @@ namespace frost::layout {
             };
 
             if (!solitary) {
-                m.avail_w = std::max(1, m.area_w - gaps.inner);
-                const int min_w = std::min(50, m.avail_w / 2);
-                m.master_w = std::max(
-                    1, std::clamp(static_cast<int>(std::round(m.avail_w * master_factor)), min_w, m.avail_w - min_w));
+                const SplitSizes split = split_extent(m.area_w, gaps.inner, master_factor);
+                m.avail_w = split.avail;
+                m.master_w = split.first;
                 m.stack_x = m.area_x + m.master_w + gaps.inner;
-                m.stack_w = std::max(1, m.avail_w - m.master_w);
+                m.stack_w = split.second;
                 m.avail_h = std::max(1, m.area_h - (static_cast<int>(total - 2) * gaps.inner));
             }
             return m;
@@ -178,8 +177,7 @@ namespace frost::layout {
             [[nodiscard]] wlr_box next_tile_box(const Context& ctx) const noexcept override {
                 const Metrics cur = metrics(ctx);
                 if (cur.tiled_count == 0) {
-                    const WorkArea area = work_area(ctx.usable, ctx.config, true);
-                    return inset_border(area.box, area.border_width);
+                    return solitary_box(ctx.usable, ctx.config);
                 }
 
                 const Metrics m = compute_metrics(ctx.usable, cur.tiled_count + 1, ctx.config, m_master_factor,

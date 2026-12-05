@@ -33,18 +33,24 @@ namespace frost::layout {
         void compute_child_boxes(const wlr_box& box, bool side_by_side, float ratio, int inner_gap, wlr_box& first_box,
                                  wlr_box& second_box) noexcept {
             const int total = side_by_side ? box.width : box.height;
-            const int avail = std::max(1, total - inner_gap);
-            const int min_sz = std::min(50, avail / 2);
-            const int first_sz =
-                std::max(1, std::clamp(static_cast<int>(std::round(avail * ratio)), min_sz, avail - min_sz));
-            const int second_sz = std::max(1, avail - first_sz);
+            const SplitSizes split = split_extent(total, inner_gap, ratio);
 
             if (side_by_side) {
-                first_box = {.x = box.x, .y = box.y, .width = first_sz, .height = box.height};
-                second_box = {.x = box.x + first_sz + inner_gap, .y = box.y, .width = second_sz, .height = box.height};
+                first_box = {.x = box.x, .y = box.y, .width = split.first, .height = box.height};
+                second_box = {
+                    .x = box.x + split.first + inner_gap,
+                    .y = box.y,
+                    .width = split.second,
+                    .height = box.height,
+                };
             } else {
-                first_box = {.x = box.x, .y = box.y, .width = box.width, .height = first_sz};
-                second_box = {.x = box.x, .y = box.y + first_sz + inner_gap, .width = box.width, .height = second_sz};
+                first_box = {.x = box.x, .y = box.y, .width = box.width, .height = split.first};
+                second_box = {
+                    .x = box.x,
+                    .y = box.y + split.first + inner_gap,
+                    .width = box.width,
+                    .height = split.second,
+                };
             }
         }
 
@@ -186,8 +192,7 @@ namespace frost::layout {
             [[nodiscard]] wlr_box next_tile_box(const Context& ctx) const noexcept override {
                 const size_t tiled_count = static_cast<size_t>(std::ranges::count_if(ctx.windows, &Window::is_tiled));
                 if (tiled_count == 0 || !m_root) {
-                    const WorkArea area = work_area(ctx.usable, ctx.config, true);
-                    return inset_border(area.box, area.border_width);
+                    return solitary_box(ctx.usable, ctx.config);
                 }
 
                 const WorkArea area = work_area(ctx.usable, ctx.config, false);

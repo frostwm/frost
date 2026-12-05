@@ -8,8 +8,7 @@ namespace frost::layout {
     namespace {
 
         [[nodiscard]] wlr_box cell_box(const Context& ctx) noexcept {
-            const WorkArea area = work_area(ctx.usable, ctx.config, true);
-            return inset_border(area.box, area.border_width);
+            return solitary_box(ctx.usable, ctx.config);
         }
 
         class Monocle final : public Base {
