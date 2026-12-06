@@ -384,13 +384,21 @@ namespace frost {
                 }
 
                 if (!actions.empty()) {
-                    keybinds.push_back(Keybind{
+                    Keybind bind{
                         .modifiers = modifiers,
                         .keysym = keysym,
                         .actions = std::move(actions),
                         .repeat = repeat,
                         .locked = locked,
+                    };
+                    auto it = std::ranges::find_if(keybinds, [&](const Keybind& existing) {
+                        return existing.modifiers == modifiers && existing.keysym == keysym;
                     });
+                    if (it != keybinds.end()) {
+                        *it = std::move(bind);
+                    } else {
+                        keybinds.push_back(std::move(bind));
+                    }
                 }
             }
         }
