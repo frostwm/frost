@@ -378,7 +378,7 @@ namespace frost {
 
         if (window.has_visible_borders()) {
             closing->m_border_width = border_cfg.width;
-            closing->m_border_color = window.is_activated() ? border_cfg.active_color : border_cfg.inactive_color;
+            closing->m_border_color = window.border_color(border_cfg);
             closing->m_border.init(closing->m_tree);
         }
 
