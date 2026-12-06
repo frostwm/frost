@@ -38,7 +38,7 @@ namespace frost::input {
         }
 
         void attach_device(wlr_input_device* device) noexcept { wlr_cursor_attach_input_device(m_wlr_cursor, device); }
-        void forget_device(const wlr_input_device* device) noexcept { m_last_abs_pos.erase(device); }
+        void forget_device(const wlr_input_device* device);
         void map_to_output(wlr_input_device* device, wlr_output* output) noexcept {
             wlr_cursor_map_input_to_output(m_wlr_cursor, device, output);
         }
@@ -108,6 +108,7 @@ namespace frost::input {
         bool m_swiping_workspace = false;
         bool m_suppress_swipe = false;
         bool m_suppress_pinch = false;
+        const wlr_input_device* m_swipe_device = nullptr;
         std::vector<uint32_t> m_consumed_buttons;
         std::unordered_map<const wlr_input_device*, Point> m_last_abs_pos;
         ListenerGroup m_listeners;

@@ -200,6 +200,18 @@ namespace frost::input {
         m_grab.reset();
     }
 
+    void Cursor::forget_device(const wlr_input_device* device) {
+        m_last_abs_pos.erase(device);
+        if (device && m_swipe_device == device) {
+            if (m_swiping_workspace) {
+                m_input.compositor().cancel_workspace_swipe();
+            }
+            m_swiping_workspace = false;
+            m_suppress_swipe = false;
+            m_swipe_device = nullptr;
+        }
+    }
+
     bool Cursor::resolve_button_grab(int* ox, int* oy) const noexcept {
         if (!m_button_grab || m_input.seat().pointer_button_count() == 0 || m_input.seat().is_drag_active()) {
             return false;
@@ -689,12 +701,20 @@ namespace frost::input {
 
     void Cursor::on_swipe_begin(wlr_pointer_swipe_begin_event* event) {
         m_input.seat().notify_activity();
+        if (m_swiping_workspace && !m_input.compositor().is_workspace_swiping()) {
+            m_swiping_workspace = false;
+            m_swipe_device = nullptr;
+        }
         if (m_input.compositor().is_exit_dialog_open()) {
             m_suppress_swipe = true;
+            m_swipe_device = event->pointer ? &event->pointer->base : nullptr;
             m_input.compositor().hide_exit_dialog();
             return;
         }
-        m_suppress_swipe = false;
+        if (m_suppress_swipe) {
+            m_suppress_swipe = false;
+            m_swipe_device = nullptr;
+        }
         if (m_swiping_workspace) {
             return;
         }
@@ -704,6 +724,7 @@ namespace frost::input {
         if (event->fingers == 3 && !m_grab && !m_button_grab && !m_input.seat().is_drag_active() &&
             m_input.compositor().begin_workspace_swipe()) {
             m_swiping_workspace = true;
+            m_swipe_device = event->pointer ? &event->pointer->base : nullptr;
             m_input.seat().clear_pointer_focus();
             return;
         }
@@ -728,10 +749,12 @@ namespace frost::input {
         m_input.seat().notify_activity();
         if (m_suppress_swipe) {
             m_suppress_swipe = false;
+            m_swipe_device = nullptr;
             return;
         }
         if (m_swiping_workspace) {
             m_swiping_workspace = false;
+            m_swipe_device = nullptr;
             m_input.compositor().end_workspace_swipe();
             return;
         }
