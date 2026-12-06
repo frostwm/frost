@@ -52,8 +52,8 @@ vec3 eotf_pq(vec3 v) {
 vec3 eotf_bt1886(vec3 v) {
     const float lb = 0.01;
     const float lw = 100.0;
-    const float lb_pow = 0.14677992676220694; // pow(0.01, 1.0 / 2.4)
-    const float lw_pow = 6.812920690579612;   // pow(100.0, 1.0 / 2.4)
+    const float lb_pow = pow(lb, 1.0 / 2.4);
+    const float lw_pow = pow(lw, 1.0 / 2.4);
     const float a = pow(lw_pow - lb_pow, 2.4);
     const float b = lb_pow / (lw_pow - lb_pow);
     return max((a * pow(max(v + b, vec3(0.0)), vec3(2.4)) - lb) / (lw - lb), vec3(0.0));
