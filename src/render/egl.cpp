@@ -533,7 +533,6 @@ namespace frost::render {
         push(EGL_WIDTH, attribs.width);
         push(EGL_HEIGHT, attribs.height);
         push(EGL_LINUX_DRM_FOURCC_EXT, static_cast<EGLint>(attribs.format));
-        push(EGL_IMAGE_PRESERVED_KHR, EGL_TRUE);
 
         for (int p = 0; p < attribs.n_planes; ++p) {
             push(plane_fd_keys[static_cast<size_t>(p)], attribs.fd[p]);
