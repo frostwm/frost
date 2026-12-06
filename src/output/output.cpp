@@ -65,14 +65,12 @@ namespace frost {
             wlr_x11_output_set_title(m_wlr_output, "Frost");
         }
 
-        m_workspace_group = wlr_ext_workspace_group_handle_v1_create(m_compositor.workspace_manager(), 0);
-        wlr_ext_workspace_group_handle_v1_output_enter(m_workspace_group, m_wlr_output);
-
         for (uint32_t i = 1; i <= 9; ++i) {
-            m_workspaces.push_back(std::make_unique<Workspace>(i, *this, m_compositor.scene(), m_workspace_group));
+            m_workspaces.push_back(std::make_unique<Workspace>(i, *this, m_compositor.scene(), nullptr));
         }
         m_active_workspace = m_workspaces.front().get();
         m_active_workspace->activate();
+        sync_workspace_protocol();
     }
 
     Output::~Output() {
@@ -168,13 +166,39 @@ namespace frost {
         m_scene_output->send_frame_done(&frame_time);
     }
 
-    void Output::apply_runtime_override(OutputConfig cfg) noexcept {
+    void Output::sync_workspace_protocol() {
+        if (m_config_disabled) {
+            for (const auto& ws : m_workspaces) {
+                ws->set_protocol_group(nullptr);
+            }
+            if (m_workspace_group) {
+                wlr_ext_workspace_group_handle_v1_destroy(m_workspace_group);
+                m_workspace_group = nullptr;
+            }
+            return;
+        }
+
+        if (m_workspace_group) {
+            return;
+        }
+        m_workspace_group = wlr_ext_workspace_group_handle_v1_create(m_compositor.workspace_manager(), 0);
+        if (!m_workspace_group) {
+            return;
+        }
+        wlr_ext_workspace_group_handle_v1_output_enter(m_workspace_group, m_wlr_output);
+        for (const auto& ws : m_workspaces) {
+            ws->set_protocol_group(m_workspace_group, ws.get() == m_active_workspace);
+        }
+    }
+
+    void Output::apply_runtime_override(OutputConfig cfg) {
         m_config_disabled = !cfg.enabled;
         m_dpms_off = false;
         if (m_config_disabled) {
             m_layout_box = {};
         }
         m_runtime_override = std::move(cfg);
+        sync_workspace_protocol();
     }
 
     void Output::sync_file_config(const OutputConfig* cfg) {
@@ -237,6 +261,7 @@ namespace frost {
                     if (m_config_disabled) {
                         m_layout_box = {};
                     }
+                    sync_workspace_protocol();
                     return true;
                 }
             } else {
@@ -248,6 +273,7 @@ namespace frost {
                         ? (m_wlr_output->width != custom_w || m_wlr_output->height != custom_h || refresh_changed)
                         : (target_mode != nullptr && m_wlr_output->current_mode != target_mode);
                 if (!enable_changed && !scale_changed && !transform_changed && !mode_changed) {
+                    sync_workspace_protocol();
                     return true;
                 }
             }
@@ -292,6 +318,9 @@ namespace frost {
         }
         if (m_config_disabled) {
             m_layout_box = {};
+        }
+        if (!initial) {
+            sync_workspace_protocol();
         }
         return true;
     }

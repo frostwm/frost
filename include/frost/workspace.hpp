@@ -34,6 +34,7 @@ namespace frost {
 
         void activate() noexcept;
         void deactivate() noexcept;
+        void set_protocol_group(wlr_ext_workspace_group_handle_v1* group, bool active = false);
         void prepare_slide() noexcept;
         void apply_slide_clip(int offset_x) noexcept;
         void clear_slide_clips() noexcept;

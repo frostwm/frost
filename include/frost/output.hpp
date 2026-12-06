@@ -37,7 +37,7 @@ namespace frost {
         [[nodiscard]] const OutputConfig* runtime_override() const noexcept {
             return m_runtime_override ? &*m_runtime_override : nullptr;
         }
-        void apply_runtime_override(OutputConfig cfg) noexcept;
+        void apply_runtime_override(OutputConfig cfg);
         void sync_file_config(const OutputConfig* cfg);
         [[nodiscard]] scene::SceneOutput* scene_output() const noexcept { return m_scene_output.get(); }
         bool apply_config(const OutputConfig* cfg, bool initial = false);
@@ -68,6 +68,7 @@ namespace frost {
         }
 
     private:
+        void sync_workspace_protocol();
         void on_frame();
         void on_request_state(const wlr_output_event_request_state* event);
         void on_destroy();

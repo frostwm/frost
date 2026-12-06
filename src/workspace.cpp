@@ -17,29 +17,55 @@ namespace frost {
         : m_id(id), m_output(output), m_tree(scene.windows()->create_tree()),
           m_layout(layout::create(output.compositor().config().layout().mode)) {
         m_tree->set_enabled(false);
-
-        const std::string name = std::to_string(id);
-        const char* out_name = output.raw() ? output.raw()->name : nullptr;
-        const std::string handle_id = (out_name && *out_name != '\0') ? std::format("{}:{}", out_name, id) : "";
-        constexpr uint32_t caps = EXT_WORKSPACE_HANDLE_V1_WORKSPACE_CAPABILITIES_ACTIVATE;
-        m_handle =
-            wlr_ext_workspace_handle_v1_create(group->manager, handle_id.empty() ? nullptr : handle_id.c_str(), caps);
-        m_handle->data = this;
-        wlr_ext_workspace_handle_v1_set_group(m_handle, group);
-        wlr_ext_workspace_handle_v1_set_name(m_handle, name.c_str());
-        wlr_ext_workspace_handle_v1_set_coordinates(m_handle, &m_id, 1);
+        set_protocol_group(group);
     }
 
     Workspace::~Workspace() {
         snap_closing_animations();
-        wlr_ext_workspace_handle_v1_destroy(m_handle);
+        if (m_handle) {
+            wlr_ext_workspace_handle_v1_destroy(m_handle);
+        }
         if (m_tree) {
             m_tree->destroy();
         }
     }
 
+    void Workspace::set_protocol_group(wlr_ext_workspace_group_handle_v1* group, bool active) {
+        if (!group) {
+            if (m_handle) {
+                wlr_ext_workspace_handle_v1_destroy(m_handle);
+                m_handle = nullptr;
+            }
+            return;
+        }
+        if (m_handle) {
+            if (m_handle->group != group) {
+                wlr_ext_workspace_handle_v1_set_group(m_handle, group);
+            }
+            return;
+        }
+
+        const std::string name = std::to_string(m_id);
+        const char* out_name = m_output.raw() ? m_output.raw()->name : nullptr;
+        const std::string handle_id = (out_name && *out_name != '\0') ? std::format("{}:{}", out_name, m_id) : "";
+        constexpr uint32_t caps = EXT_WORKSPACE_HANDLE_V1_WORKSPACE_CAPABILITIES_ACTIVATE;
+        m_handle =
+            wlr_ext_workspace_handle_v1_create(group->manager, handle_id.empty() ? nullptr : handle_id.c_str(), caps);
+        if (!m_handle) {
+            return;
+        }
+        m_handle->data = this;
+        wlr_ext_workspace_handle_v1_set_group(m_handle, group);
+        wlr_ext_workspace_handle_v1_set_name(m_handle, name.c_str());
+        wlr_ext_workspace_handle_v1_set_coordinates(m_handle, &m_id, 1);
+        wlr_ext_workspace_handle_v1_set_active(m_handle, active);
+        update_urgency();
+    }
+
     void Workspace::activate() noexcept {
-        wlr_ext_workspace_handle_v1_set_active(m_handle, true);
+        if (m_handle) {
+            wlr_ext_workspace_handle_v1_set_active(m_handle, true);
+        }
         if (m_output.animation().is_busy()) {
             return;
         }
@@ -59,7 +85,9 @@ namespace frost {
     void Workspace::prepare_slide() noexcept {
         snap_animations();
         restack();
-        wlr_ext_workspace_handle_v1_set_active(m_handle, false);
+        if (m_handle) {
+            wlr_ext_workspace_handle_v1_set_active(m_handle, false);
+        }
     }
 
     void Workspace::apply_slide_clip(int offset_x) noexcept {
