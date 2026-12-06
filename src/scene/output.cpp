@@ -871,7 +871,7 @@ namespace frost::scene {
                     if (scanout_candidate_surface) {
                         sync_state = wlr_linux_drm_syncobj_v1_get_surface_state(scanout_candidate_surface);
                         if (sync_state && sync_state->acquire_timeline) {
-                            if (m_output->backend && m_output->backend->features.timeline) {
+                            if (m_output->backend && m_output->backend->features.timeline && m_out_timeline) {
                                 wait_timeline = sync_state->acquire_timeline;
                                 wait_point = sync_state->acquire_point;
                             } else {

@@ -121,11 +121,6 @@ namespace frost::scene {
 
                 const bool mapped = m_surface->mapped && m_surface->buffer != nullptr;
                 wlr_buffer* buf = mapped ? &m_surface->buffer->base : nullptr;
-                if (buf && (m_surface->current.committed & WLR_SURFACE_STATE_BUFFER) != 0) {
-                    if (auto* sync_state = wlr_linux_drm_syncobj_v1_get_surface_state(m_surface)) {
-                        wlr_linux_drm_syncobj_v1_state_signal_release_with_buffer(sync_state, buf);
-                    }
-                }
 
                 wlr_fbox src_box{};
                 wlr_surface_get_buffer_source_box(m_surface, &src_box);
