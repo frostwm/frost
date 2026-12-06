@@ -15,6 +15,7 @@
         { "type": "perf", "section": "Performance Improvements" },
         { "type": "refactor", "section": "Refactoring" },
         { "type": "docs", "section": "Documentation" },
+        { "type": "test", "section": "Tests" },
         { "type": "build", "section": "Build System" },
         { "type": "ci", "section": "Continuous Integration" }
       ]
