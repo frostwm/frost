@@ -17,11 +17,11 @@ namespace frost::window {
 
     Xdg::Xdg(Compositor& compositor, wlr_xdg_toplevel* toplevel)
         : Window(compositor, toplevel->title, toplevel->app_id), m_toplevel(toplevel) {
+        m_listeners.listen(&toplevel->base->surface->events.unmap, this, &Xdg::on_unmap);
         attach_scene_tree(scene::create_xdg_surface(initial_parent_tree(), toplevel->base, &m_subsurface_tree));
         toplevel->base->data = m_scene_tree;
 
         m_listeners.listen(&toplevel->base->surface->events.map, this, &Xdg::on_map);
-        m_listeners.listen(&toplevel->base->surface->events.unmap, this, &Xdg::on_unmap);
         m_listeners.listen(&toplevel->base->surface->events.commit, this, &Xdg::on_commit);
         m_listeners.listen(&toplevel->events.destroy, this, &Xdg::on_destroy);
         m_listeners.listen(&toplevel->events.request_maximize, this, &Xdg::on_request_maximize);

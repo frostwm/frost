@@ -224,11 +224,7 @@ namespace frost::scene {
 
             void on_map() { sync_state(false); }
 
-            void on_unmap() {
-                if (m_surface && wlr_subsurface_try_from_wlr_surface(m_surface)) {
-                    sync_state(false);
-                }
-            }
+            void on_unmap() { sync_state(false); }
 
             void on_new_subsurface(wlr_subsurface* sub) { add_subsurface(sub); }
 

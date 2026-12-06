@@ -67,6 +67,7 @@ namespace frost {
 
     void Window::on_map() {
         log_debug("window mapped: '{}' [{}]", m_title, m_app_id);
+        m_scene_tree->set_enabled(true);
 
         const auto state = foreign_toplevel_state();
         m_ext_toplevel_handle = wlr_ext_foreign_toplevel_handle_v1_create(m_compositor.foreign_toplevel_list(), &state);
@@ -93,6 +94,7 @@ namespace frost {
         if (m_workspace) {
             m_workspace->add_closing_window(this, open_progress);
         }
+        m_scene_tree->set_enabled(false);
 
         clear_slide_clip();
         clear_layout_clip();
@@ -105,7 +107,6 @@ namespace frost {
 
         if (m_fullscreen) {
             m_fullscreen = false;
-            m_scene_tree->set_enabled(true);
             reparent_to_workspace();
         }
         m_maximized = false;
