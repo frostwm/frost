@@ -4,6 +4,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <utility>
 #include <vector>
 
 namespace frost::scene {
@@ -1020,7 +1021,19 @@ namespace frost::scene {
             pass_opts.signal_point = next_in_point;
         }
 
+        auto fail_sw_gamma = [&] noexcept {
+            clear_sw_gamma_transform();
+            if (wlr_gamma_control_v1* ctrl = std::exchange(m_gamma_control, nullptr)) {
+                wlr_gamma_control_v1_send_failed_and_destroy(ctrl);
+            }
+        };
+
         wlr_render_pass* pass = wlr_renderer_begin_buffer_pass(m_output->renderer, buffer, &pass_opts);
+        if (!pass && m_sw_gamma_transform) {
+            fail_sw_gamma();
+            pass_opts.color_transform = nullptr;
+            pass = wlr_renderer_begin_buffer_pass(m_output->renderer, buffer, &pass_opts);
+        }
         if (!pass) {
             pixman_region32_fini(&remaining);
             pixman_region32_fini(&buf_bounds);
@@ -1165,6 +1178,9 @@ namespace frost::scene {
                 }
             }
         } else {
+            if (m_sw_gamma_transform) {
+                fail_sw_gamma();
+            }
             rollback_gamma();
             damage_whole();
         }
