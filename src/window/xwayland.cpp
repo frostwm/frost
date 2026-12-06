@@ -250,7 +250,8 @@ namespace frost::window {
                 }
             }
             snap_animation();
-            wlr_xwayland_surface_configure(m_surface, event->x, event->y, event->width, event->height);
+            wlr_xwayland_surface_configure(m_surface, event->x, event->y, std::max<uint16_t>(1, event->width),
+                                           std::max<uint16_t>(1, event->height));
             update_borders();
         } else if (m_workspace) {
             m_workspace->arrange();

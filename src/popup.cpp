@@ -7,6 +7,7 @@
 #include "frost/window.hpp"
 #include "frost/workspace.hpp"
 
+#include <algorithm>
 #include <optional>
 
 namespace frost {
@@ -328,7 +329,8 @@ namespace frost {
     }
 
     void Popup::on_request_configure(wlr_xwayland_surface_configure_event* event) {
-        wlr_xwayland_surface_configure(m_xwayland_surface, event->x, event->y, event->width, event->height);
+        wlr_xwayland_surface_configure(m_xwayland_surface, event->x, event->y, std::max<uint16_t>(1, event->width),
+                                       std::max<uint16_t>(1, event->height));
         if (m_wrapper_tree && m_xwayland_surface->surface && m_xwayland_surface->surface->mapped) {
             m_wrapper_tree->set_position(event->x, event->y);
         }
