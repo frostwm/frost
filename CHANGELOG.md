@@ -1,5 +1,31 @@
 # Changelog
 
+## [0.12.1](https://github.com/frostwm/frost/compare/v0.12.0...v0.12.1) (2026-12-06)
+
+
+### Bug Fixes
+
+* clamp XWayland configure dimensions to at least 1x1 ([9353a9b](https://github.com/frostwm/frost/commit/9353a9b57dceb1a2af1d5eae1f30b4d47e1d8f33))
+* clear scene buffers and disable window trees on unmap ([26a49ca](https://github.com/frostwm/frost/commit/26a49ca32d146db2451f07ffc1bd22efb6c31d70))
+* clear stale workspace swipe state on cancel or device removal ([fd54051](https://github.com/frostwm/frost/commit/fd54051e4afd0d247fc3af143bc728c6a12d9e5b))
+* fall back and fail gamma control when software gamma pass fails ([abae061](https://github.com/frostwm/frost/commit/abae06113c5e3e22c114a5668fa75300ffa60fd1))
+* let duplicate keybinds override earlier definitions ([a82c1ac](https://github.com/frostwm/frost/commit/a82c1acaf722fd5de9d3f3d153d38e0021113937))
+* omit invalid EGL_IMAGE_PRESERVED_KHR attribute on dmabuf import ([997c905](https://github.com/frostwm/frost/commit/997c90583d5b33b0d0109f13fdca7e459a2894cd))
+* preserve urgent border color in closing window animation ([e5bef0f](https://github.com/frostwm/frost/commit/e5bef0f218c923d99f5c3cfb1bd82d5b9ab98eaa))
+* remove ext-workspace handles for disabled outputs ([90fc012](https://github.com/frostwm/frost/commit/90fc012a1893765ad90b121473ca104aef795eb6))
+* track syncobj releases and gate timeline-backed scanout ([c3b55c0](https://github.com/frostwm/frost/commit/c3b55c0de0ddad9bc84be5c7eec4b0a5c6648121))
+
+
+### Performance Improvements
+
+* avoid redundant layer surface configures when size is unchanged ([10574c2](https://github.com/frostwm/frost/commit/10574c219b6bf730959de59f0f42c65cb2e4a2d7))
+* avoid redundant workspace arranges in Output::arrange_layers ([a936b7d](https://github.com/frostwm/frost/commit/a936b7d0c3dd947a875660e52ba6449bb4683e25))
+
+
+### Refactoring
+
+* deduplicate scene visibility traversal and round-clip occlusion ([8564ca4](https://github.com/frostwm/frost/commit/8564ca4d613279f7000e88b308fee542f130414b))
+
 ## [0.12.0](https://github.com/frostwm/frost/compare/v0.11.0...v0.12.0) (2026-12-05)
 
 
