@@ -145,23 +145,42 @@ namespace frost::scene {
             };
         }
 
-        void clip_opaque_to_round_clip(pixman_region32_t* opaque, const render::RoundClip& rc) noexcept {
+        void clip_opaque_to_round_box(pixman_region32_t* opaque, const wlr_box& box, float radius) noexcept {
             pixman_region32_t rc_reg;
-            pixman_region32_init_rect(&rc_reg, rc.box.x, rc.box.y, static_cast<unsigned>(std::max(0, rc.box.width)),
-                                      static_cast<unsigned>(std::max(0, rc.box.height)));
+            pixman_region32_init_rect(&rc_reg, box.x, box.y, static_cast<unsigned>(std::max(0, box.width)),
+                                      static_cast<unsigned>(std::max(0, box.height)));
             pixman_region32_intersect(opaque, opaque, &rc_reg);
             pixman_region32_fini(&rc_reg);
-            subtract_rounded_corners(opaque, rc.box, rc.radius + rc.expand);
+            subtract_rounded_corners(opaque, box, radius);
         }
 
-        void notify_leaves_for_disabled(const Tree* tree, wlr_output* wlr_out) noexcept;
+        void clip_opaque_to_round_clip(pixman_region32_t* opaque, const RoundClip& rc) noexcept {
+            clip_opaque_to_round_box(opaque, rc.box, rc.radius + (rc.border_overlap ? 0.5f : 0.0f));
+        }
 
-        void collect_items(const Tree* tree, int origin_x, int origin_y, const std::optional<wlr_box>& clip_box,
-                           const std::optional<RoundClip>& round_clip, const wlr_box& out_box, wlr_output* wlr_out,
-                           int eff_px_w, int eff_px_h, std::vector<RenderItem>& out_items) {
+        void clip_opaque_to_round_clip(pixman_region32_t* opaque, const render::RoundClip& rc) noexcept {
+            clip_opaque_to_round_box(opaque, rc.box, rc.radius + rc.expand);
+        }
+
+        void notify_leaves_for_disabled(const Tree* tree, wlr_output* wlr_out) noexcept {
+            for (Node* child : tree->children()) {
+                if (child->type() == NodeType::Buffer) {
+                    static_cast<Buffer*>(child)->sync_output_enter(wlr_out, false);
+                } else if (child->type() == NodeType::Tree) {
+                    notify_leaves_for_disabled(static_cast<const Tree*>(child), wlr_out);
+                }
+            }
+        }
+
+        template <typename OnRect, typename OnBuffer>
+        void walk_visible_nodes(const Tree* tree, int origin_x, int origin_y, const std::optional<wlr_box>& clip_box,
+                                const std::optional<RoundClip>& round_clip, const wlr_box& out_box,
+                                wlr_output* sync_enter_output, const OnRect& on_rect, const OnBuffer& on_buffer) {
             std::optional<wlr_box> eff_clip = clip_box;
             if (tree->clip() && !intersect_clip_box(eff_clip, *tree->clip(), origin_x, origin_y, eff_clip)) {
-                notify_leaves_for_disabled(tree, wlr_out);
+                if (sync_enter_output) {
+                    notify_leaves_for_disabled(tree, sync_enter_output);
+                }
                 return;
             }
 
@@ -173,15 +192,14 @@ namespace frost::scene {
                 eff_round = rc;
             }
 
-            const float scale = wlr_out->scale;
-            const wl_output_transform transform = wlr_out->transform;
-
             for (Node* child : tree->children()) {
                 if (!child->enabled()) {
-                    if (child->type() == NodeType::Tree) {
-                        notify_leaves_for_disabled(static_cast<const Tree*>(child), wlr_out);
-                    } else if (child->type() == NodeType::Buffer) {
-                        static_cast<Buffer*>(child)->sync_output_enter(wlr_out, false);
+                    if (sync_enter_output) {
+                        if (child->type() == NodeType::Tree) {
+                            notify_leaves_for_disabled(static_cast<const Tree*>(child), sync_enter_output);
+                        } else if (child->type() == NodeType::Buffer) {
+                            static_cast<Buffer*>(child)->sync_output_enter(sync_enter_output, false);
+                        }
                     }
                     continue;
                 }
@@ -189,8 +207,8 @@ namespace frost::scene {
                 const int cy = origin_y + child->y();
 
                 if (child->type() == NodeType::Tree) {
-                    collect_items(static_cast<const Tree*>(child), cx, cy, eff_clip, eff_round, out_box, wlr_out,
-                                  eff_px_w, eff_px_h, out_items);
+                    walk_visible_nodes(static_cast<const Tree*>(child), cx, cy, eff_clip, eff_round, out_box,
+                                       sync_enter_output, on_rect, on_buffer);
                 } else if (child->type() == NodeType::Rect) {
                     const auto* r = static_cast<const Rect*>(child);
                     if (r->width() <= 0 || r->height() <= 0 || r->color()[3] <= 0.0f) {
@@ -213,86 +231,21 @@ namespace frost::scene {
                     if (!wlr_box_intersection(&vis, &lbox, &out_box)) {
                         continue;
                     }
-
-                    if (const int bw = r->border_width(); bw > 0) {
-                        const wlr_box full_local{
-                            .x = full_lbox.x - out_box.x,
-                            .y = full_lbox.y - out_box.y,
-                            .width = full_lbox.width,
-                            .height = full_lbox.height,
-                        };
-                        const wlr_box inner_local{
-                            .x = full_local.x + bw,
-                            .y = full_local.y + bw,
-                            .width = std::max(0, full_local.width - (2 * bw)),
-                            .height = std::max(0, full_local.height - (2 * bw)),
-                        };
-                        RenderItem item;
-                        item.is_rect = true;
-                        item.is_border = true;
-                        item.rect = r;
-                        item.dst_box = logical_to_phys_box(full_local, scale, transform, eff_px_w, eff_px_h);
-                        if (inner_local.width > 0 && inner_local.height > 0) {
-                            item.inner_box = logical_to_phys_box(inner_local, scale, transform, eff_px_w, eff_px_h);
-                        }
-                        const float in_r = r->corner_radius();
-                        item.inner_radius = in_r * scale;
-                        item.outer_radius = (in_r > 0.0f) ? ((in_r + static_cast<float>(bw)) * scale) : 0.0f;
-                        item.corner_power = r->corner_power();
-                        if (!wlr_box_equal(&vis, &full_lbox)) {
-                            const wlr_box vis_local{
-                                .x = vis.x - out_box.x,
-                                .y = vis.y - out_box.y,
-                                .width = vis.width,
-                                .height = vis.height,
-                            };
-                            item.clip_phys = logical_to_phys_box(vis_local, scale, transform, eff_px_w, eff_px_h);
-                            item.clipped = true;
-                        }
-                        out_items.push_back(std::move(item));
-                        continue;
-                    }
-
-                    if (eff_round && eff_round->radius > 0.0f) {
+                    if (r->border_width() <= 0 && eff_round && eff_round->radius > 0.0f) {
                         const wlr_box rbounds = round_clip_bounds(*eff_round);
                         if (!wlr_box_intersection(&vis, &vis, &rbounds)) {
                             continue;
                         }
                     }
-
-                    const wlr_box local{
-                        .x = vis.x - out_box.x,
-                        .y = vis.y - out_box.y,
-                        .width = vis.width,
-                        .height = vis.height,
-                    };
-                    RenderItem item;
-                    item.is_rect = true;
-                    item.rect = r;
-                    item.dst_box = logical_to_phys_box(local, scale, transform, eff_px_w, eff_px_h);
-                    item.has_opaque = r->color()[3] >= 1.0f;
-                    item.fully_opaque = item.has_opaque;
-                    if (item.has_opaque && item.dst_box.width > 0 && item.dst_box.height > 0) {
-                        pixman_region32_union_rect(&item.opaque_phys, &item.opaque_phys, item.dst_box.x, item.dst_box.y,
-                                                   static_cast<unsigned>(item.dst_box.width),
-                                                   static_cast<unsigned>(item.dst_box.height));
-                    }
-                    if (eff_round && eff_round->radius > 0.0f) {
-                        item.round_clip =
-                            make_render_round_clip(*eff_round, out_box, scale, transform, eff_px_w, eff_px_h);
-                        if (item.has_opaque) {
-                            clip_opaque_to_round_clip(&item.opaque_phys, *item.round_clip);
-                            item.has_opaque = pixman_region32_not_empty(&item.opaque_phys);
-                            item.fully_opaque = false;
-                        }
-                    }
-                    out_items.push_back(std::move(item));
+                    on_rect(r, full_lbox, vis, eff_round);
                 } else if (child->type() == NodeType::Buffer) {
                     auto* b = static_cast<Buffer*>(child);
                     const int bw = b->effective_width();
                     const int bh = b->effective_height();
                     if (!b->raw_buffer() || bw <= 0 || bh <= 0) {
-                        b->sync_output_enter(wlr_out, false);
+                        if (sync_enter_output) {
+                            b->sync_output_enter(sync_enter_output, false);
+                        }
                         continue;
                     }
 
@@ -301,7 +254,9 @@ namespace frost::scene {
                     bool clipped = false;
                     if (eff_clip) {
                         if (!wlr_box_intersection(&clipped_lbox, &full_lbox, &*eff_clip)) {
-                            b->sync_output_enter(wlr_out, false);
+                            if (sync_enter_output) {
+                                b->sync_output_enter(sync_enter_output, false);
+                            }
                             continue;
                         }
                         clipped = !wlr_box_equal(&clipped_lbox, &full_lbox);
@@ -309,7 +264,9 @@ namespace frost::scene {
                     if (eff_round && eff_round->radius > 0.0f) {
                         const wlr_box rbounds = round_clip_bounds(*eff_round);
                         if (!wlr_box_intersection(&clipped_lbox, &clipped_lbox, &rbounds)) {
-                            b->sync_output_enter(wlr_out, false);
+                            if (sync_enter_output) {
+                                b->sync_output_enter(sync_enter_output, false);
+                            }
                             continue;
                         }
                         clipped = clipped || !wlr_box_equal(&clipped_lbox, &full_lbox);
@@ -317,29 +274,53 @@ namespace frost::scene {
 
                     wlr_box vis{};
                     if (!wlr_box_intersection(&vis, &clipped_lbox, &out_box)) {
-                        b->sync_output_enter(wlr_out, false);
+                        if (sync_enter_output) {
+                            b->sync_output_enter(sync_enter_output, false);
+                        }
                         continue;
                     }
 
-                    b->sync_output_enter(wlr_out, true, vis.width * vis.height);
-                    if (b->opacity() <= 0.0f) {
-                        continue;
+                    if (sync_enter_output) {
+                        b->sync_output_enter(sync_enter_output, true, vis.width * vis.height);
                     }
+                    on_buffer(b, full_lbox, vis, clipped, eff_round);
+                }
+            }
+        }
 
+        void collect_items(const Tree* tree, const wlr_box& out_box, wlr_output* wlr_out, int eff_px_w, int eff_px_h,
+                           std::vector<RenderItem>& out_items) {
+            const float scale = wlr_out->scale;
+            const wl_output_transform transform = wlr_out->transform;
+
+            auto on_rect = [&](const Rect* r, const wlr_box& full_lbox, const wlr_box& vis,
+                               const std::optional<RoundClip>& eff_round) {
+                if (const int bw = r->border_width(); bw > 0) {
                     const wlr_box full_local{
                         .x = full_lbox.x - out_box.x,
                         .y = full_lbox.y - out_box.y,
                         .width = full_lbox.width,
                         .height = full_lbox.height,
                     };
+                    const wlr_box inner_local{
+                        .x = full_local.x + bw,
+                        .y = full_local.y + bw,
+                        .width = std::max(0, full_local.width - (2 * bw)),
+                        .height = std::max(0, full_local.height - (2 * bw)),
+                    };
                     RenderItem item;
-                    item.is_rect = false;
-                    item.buffer = b;
+                    item.is_rect = true;
+                    item.is_border = true;
+                    item.rect = r;
                     item.dst_box = logical_to_phys_box(full_local, scale, transform, eff_px_w, eff_px_h);
-                    item.src_box = b->src_box();
-                    item.clipped = clipped;
-
-                    if (clipped) {
+                    if (inner_local.width > 0 && inner_local.height > 0) {
+                        item.inner_box = logical_to_phys_box(inner_local, scale, transform, eff_px_w, eff_px_h);
+                    }
+                    const float in_r = r->corner_radius();
+                    item.inner_radius = in_r * scale;
+                    item.outer_radius = (in_r > 0.0f) ? ((in_r + static_cast<float>(bw)) * scale) : 0.0f;
+                    item.corner_power = r->corner_power();
+                    if (!wlr_box_equal(&vis, &full_lbox)) {
                         const wlr_box vis_local{
                             .x = vis.x - out_box.x,
                             .y = vis.y - out_box.y,
@@ -347,144 +328,147 @@ namespace frost::scene {
                             .height = vis.height,
                         };
                         item.clip_phys = logical_to_phys_box(vis_local, scale, transform, eff_px_w, eff_px_h);
+                        item.clipped = true;
                     }
-
-                    if (eff_round && eff_round->radius > 0.0f) {
-                        item.round_clip =
-                            make_render_round_clip(*eff_round, out_box, scale, transform, eff_px_w, eff_px_h);
-                    }
-
-                    if (b->opacity() >= 1.0f && b->surface()) {
-                        const wlr_surface* s = b->surface();
-                        if (pixman_region32_not_empty(const_cast<pixman_region32_t*>(&s->opaque_region)) &&
-                            s->current.width == bw && s->current.height == bh) {
-                            pixman_region32_t op;
-                            pixman_region32_init(&op);
-                            pixman_region32_copy(&op, const_cast<pixman_region32_t*>(&s->opaque_region));
-                            pixman_region32_translate(&op, full_local.x, full_local.y);
-                            if (clipped) {
-                                pixman_region32_t c_reg;
-                                pixman_region32_init_rect(&c_reg, vis.x - out_box.x, vis.y - out_box.y,
-                                                          static_cast<unsigned>(vis.width),
-                                                          static_cast<unsigned>(vis.height));
-                                pixman_region32_intersect(&op, &op, &c_reg);
-                                pixman_region32_fini(&c_reg);
-                            }
-                            pixman_region32_t op_scaled;
-                            pixman_region32_init(&op_scaled);
-                            scale_region_inward(&op_scaled, &op, scale);
-                            wlr_region_transform(&item.opaque_phys, &op_scaled, wlr_output_transform_invert(transform),
-                                                 eff_px_w, eff_px_h);
-                            pixman_region32_fini(&op_scaled);
-                            pixman_region32_fini(&op);
-                            if (item.round_clip) {
-                                clip_opaque_to_round_clip(&item.opaque_phys, *item.round_clip);
-                            }
-                            item.has_opaque = pixman_region32_not_empty(&item.opaque_phys);
-                            item.fully_opaque = !item.round_clip && item.has_opaque &&
-                                                region_covers_box(&item.opaque_phys, item.dst_box);
-                        }
-                    }
-
                     out_items.push_back(std::move(item));
+                    return;
                 }
-            }
-        }
 
-        void notify_leaves_for_disabled(const Tree* tree, wlr_output* wlr_out) noexcept {
-            for (Node* child : tree->children()) {
-                if (child->type() == NodeType::Buffer) {
-                    static_cast<Buffer*>(child)->sync_output_enter(wlr_out, false);
-                } else if (child->type() == NodeType::Tree) {
-                    notify_leaves_for_disabled(static_cast<const Tree*>(child), wlr_out);
+                const wlr_box local{
+                    .x = vis.x - out_box.x,
+                    .y = vis.y - out_box.y,
+                    .width = vis.width,
+                    .height = vis.height,
+                };
+                RenderItem item;
+                item.is_rect = true;
+                item.rect = r;
+                item.dst_box = logical_to_phys_box(local, scale, transform, eff_px_w, eff_px_h);
+                item.has_opaque = r->color()[3] >= 1.0f;
+                item.fully_opaque = item.has_opaque;
+                if (item.has_opaque && item.dst_box.width > 0 && item.dst_box.height > 0) {
+                    pixman_region32_union_rect(&item.opaque_phys, &item.opaque_phys, item.dst_box.x, item.dst_box.y,
+                                               static_cast<unsigned>(item.dst_box.width),
+                                               static_cast<unsigned>(item.dst_box.height));
                 }
-            }
+                if (eff_round && eff_round->radius > 0.0f) {
+                    item.round_clip = make_render_round_clip(*eff_round, out_box, scale, transform, eff_px_w, eff_px_h);
+                    if (item.has_opaque) {
+                        clip_opaque_to_round_clip(&item.opaque_phys, *item.round_clip);
+                        item.has_opaque = pixman_region32_not_empty(&item.opaque_phys);
+                        item.fully_opaque = false;
+                    }
+                }
+                out_items.push_back(std::move(item));
+            };
+
+            auto on_buffer = [&](Buffer* b, const wlr_box& full_lbox, const wlr_box& vis, bool clipped,
+                                 const std::optional<RoundClip>& eff_round) {
+                if (b->opacity() <= 0.0f) {
+                    return;
+                }
+
+                const wlr_box full_local{
+                    .x = full_lbox.x - out_box.x,
+                    .y = full_lbox.y - out_box.y,
+                    .width = full_lbox.width,
+                    .height = full_lbox.height,
+                };
+                RenderItem item;
+                item.is_rect = false;
+                item.buffer = b;
+                item.dst_box = logical_to_phys_box(full_local, scale, transform, eff_px_w, eff_px_h);
+                item.src_box = b->src_box();
+                item.clipped = clipped;
+
+                if (clipped) {
+                    const wlr_box vis_local{
+                        .x = vis.x - out_box.x,
+                        .y = vis.y - out_box.y,
+                        .width = vis.width,
+                        .height = vis.height,
+                    };
+                    item.clip_phys = logical_to_phys_box(vis_local, scale, transform, eff_px_w, eff_px_h);
+                }
+
+                if (eff_round && eff_round->radius > 0.0f) {
+                    item.round_clip = make_render_round_clip(*eff_round, out_box, scale, transform, eff_px_w, eff_px_h);
+                }
+
+                if (b->opacity() >= 1.0f && b->surface()) {
+                    const wlr_surface* s = b->surface();
+                    if (pixman_region32_not_empty(const_cast<pixman_region32_t*>(&s->opaque_region)) &&
+                        s->current.width == full_lbox.width && s->current.height == full_lbox.height) {
+                        pixman_region32_t op;
+                        pixman_region32_init(&op);
+                        pixman_region32_copy(&op, const_cast<pixman_region32_t*>(&s->opaque_region));
+                        pixman_region32_translate(&op, full_local.x, full_local.y);
+                        if (clipped) {
+                            pixman_region32_t c_reg;
+                            pixman_region32_init_rect(&c_reg, vis.x - out_box.x, vis.y - out_box.y,
+                                                      static_cast<unsigned>(vis.width),
+                                                      static_cast<unsigned>(vis.height));
+                            pixman_region32_intersect(&op, &op, &c_reg);
+                            pixman_region32_fini(&c_reg);
+                        }
+                        pixman_region32_t op_scaled;
+                        pixman_region32_init(&op_scaled);
+                        scale_region_inward(&op_scaled, &op, scale);
+                        wlr_region_transform(&item.opaque_phys, &op_scaled, wlr_output_transform_invert(transform),
+                                             eff_px_w, eff_px_h);
+                        pixman_region32_fini(&op_scaled);
+                        pixman_region32_fini(&op);
+                        if (item.round_clip) {
+                            clip_opaque_to_round_clip(&item.opaque_phys, *item.round_clip);
+                        }
+                        item.has_opaque = pixman_region32_not_empty(&item.opaque_phys);
+                        item.fully_opaque =
+                            !item.round_clip && item.has_opaque && region_covers_box(&item.opaque_phys, item.dst_box);
+                    }
+                }
+
+                out_items.push_back(std::move(item));
+            };
+
+            walk_visible_nodes(tree, 0, 0, std::nullopt, std::nullopt, out_box, wlr_out, on_rect, on_buffer);
         }
 
         struct FrameDoneEntry {
             const Buffer* buffer = nullptr;
+            int origin_x = 0;
+            int origin_y = 0;
             wlr_box vis{};
             bool opaque_rect = false;
-            wlr_box opaque_box{};
             std::optional<RoundClip> round_clip;
         };
 
-        void collect_frame_done_entries(const Tree* tree, int origin_x, int origin_y,
-                                        const std::optional<wlr_box>& clip_box,
-                                        const std::optional<RoundClip>& round_clip, const wlr_box& out_box,
-                                        std::vector<FrameDoneEntry>& out) {
-            std::optional<wlr_box> eff_clip = clip_box;
-            if (tree->clip() && !intersect_clip_box(eff_clip, *tree->clip(), origin_x, origin_y, eff_clip)) {
-                return;
-            }
-            std::optional<RoundClip> eff_round = round_clip;
-            if (tree->round_clip() && tree->round_clip()->radius > 0.0f) {
-                RoundClip rc = *tree->round_clip();
-                rc.box.x += origin_x;
-                rc.box.y += origin_y;
-                eff_round = rc;
-            }
+        void collect_frame_done_entries(const Tree* tree, const wlr_box& out_box, std::vector<FrameDoneEntry>& out) {
+            auto on_rect = [&](const Rect* r, const wlr_box& /*full_lbox*/, const wlr_box& vis,
+                               const std::optional<RoundClip>& eff_round) {
+                if (r->color()[3] < 1.0f || r->border_width() > 0) {
+                    return;
+                }
+                out.push_back({
+                    .buffer = nullptr,
+                    .vis = vis,
+                    .opaque_rect = true,
+                    .round_clip = eff_round,
+                });
+            };
 
-            for (Node* child : tree->children()) {
-                if (!child->enabled()) {
-                    continue;
-                }
-                const int cx = origin_x + child->x();
-                const int cy = origin_y + child->y();
-                if (child->type() == NodeType::Tree) {
-                    collect_frame_done_entries(static_cast<const Tree*>(child), cx, cy, eff_clip, eff_round, out_box,
-                                               out);
-                } else if (child->type() == NodeType::Rect) {
-                    const auto* r = static_cast<const Rect*>(child);
-                    if (r->width() <= 0 || r->height() <= 0 || r->color()[3] < 1.0f || r->border_width() > 0) {
-                        continue;
-                    }
-                    wlr_box lbox{.x = cx, .y = cy, .width = r->width(), .height = r->height()};
-                    if (eff_clip && !wlr_box_intersection(&lbox, &lbox, &*eff_clip)) {
-                        continue;
-                    }
-                    if (r->clip()) {
-                        wlr_box rclip = *r->clip();
-                        rclip.x += cx;
-                        rclip.y += cy;
-                        if (!wlr_box_intersection(&lbox, &lbox, &rclip)) {
-                            continue;
-                        }
-                    }
-                    if (eff_round && eff_round->radius > 0.0f && !wlr_box_intersection(&lbox, &lbox, &eff_round->box)) {
-                        continue;
-                    }
-                    wlr_box vis{};
-                    if (wlr_box_intersection(&vis, &lbox, &out_box)) {
-                        out.push_back({
-                            .buffer = nullptr,
-                            .vis = vis,
-                            .opaque_rect = true,
-                            .opaque_box = vis,
-                            .round_clip = eff_round,
-                        });
-                    }
-                } else if (child->type() == NodeType::Buffer) {
-                    const auto* b = static_cast<const Buffer*>(child);
-                    const int bw = b->effective_width();
-                    const int bh = b->effective_height();
-                    if (!b->raw_buffer() || bw <= 0 || bh <= 0) {
-                        continue;
-                    }
-                    wlr_box lbox{.x = cx, .y = cy, .width = bw, .height = bh};
-                    if (eff_clip && !wlr_box_intersection(&lbox, &lbox, &*eff_clip)) {
-                        continue;
-                    }
-                    if (eff_round && eff_round->radius > 0.0f && !wlr_box_intersection(&lbox, &lbox, &eff_round->box)) {
-                        continue;
-                    }
-                    wlr_box vis{};
-                    if (wlr_box_intersection(&vis, &lbox, &out_box)) {
-                        out.push_back(
-                            {.buffer = b, .vis = vis, .opaque_rect = false, .opaque_box = {}, .round_clip = eff_round});
-                    }
-                }
-            }
+            auto on_buffer = [&](const Buffer* b, const wlr_box& full_lbox, const wlr_box& vis, bool /*clipped*/,
+                                 const std::optional<RoundClip>& eff_round) {
+                out.push_back({
+                    .buffer = b,
+                    .origin_x = full_lbox.x,
+                    .origin_y = full_lbox.y,
+                    .vis = vis,
+                    .opaque_rect = false,
+                    .round_clip = eff_round,
+                });
+            };
+
+            walk_visible_nodes(tree, 0, 0, std::nullopt, std::nullopt, out_box, nullptr, on_rect, on_buffer);
         }
 
         [[nodiscard]] bool is_default_scanout_color(const Buffer* b) noexcept {
@@ -854,8 +838,7 @@ namespace frost::scene {
 
         std::vector<RenderItem> items;
         if (m_scene.root()) {
-            collect_items(m_scene.root(), 0, 0, std::nullopt, std::nullopt, out_box, m_output, eff_px_w, eff_px_h,
-                          items);
+            collect_items(m_scene.root(), out_box, m_output, eff_px_w, eff_px_h, items);
         }
 
         wlr_surface* scanout_candidate_surface = nullptr;
@@ -1211,7 +1194,7 @@ namespace frost::scene {
         const wlr_box out_box{.x = m_x, .y = m_y, .width = eff_w, .height = eff_h};
 
         std::vector<FrameDoneEntry> entries;
-        collect_frame_done_entries(m_scene.root(), 0, 0, std::nullopt, std::nullopt, out_box, entries);
+        collect_frame_done_entries(m_scene.root(), out_box, entries);
 
         pixman_region32_t occluded;
         pixman_region32_init(&occluded);
@@ -1219,11 +1202,10 @@ namespace frost::scene {
         for (auto it = entries.rbegin(); it != entries.rend(); ++it) {
             if (it->opaque_rect) {
                 pixman_region32_t rect_reg;
-                pixman_region32_init_rect(&rect_reg, it->opaque_box.x, it->opaque_box.y,
-                                          static_cast<unsigned>(it->opaque_box.width),
-                                          static_cast<unsigned>(it->opaque_box.height));
+                pixman_region32_init_rect(&rect_reg, it->vis.x, it->vis.y, static_cast<unsigned>(it->vis.width),
+                                          static_cast<unsigned>(it->vis.height));
                 if (it->round_clip && it->round_clip->radius > 0.0f) {
-                    subtract_rounded_corners(&rect_reg, it->round_clip->box, it->round_clip->radius);
+                    clip_opaque_to_round_clip(&rect_reg, *it->round_clip);
                 }
                 pixman_region32_union(&occluded, &occluded, &rect_reg);
                 pixman_region32_fini(&rect_reg);
@@ -1251,19 +1233,16 @@ namespace frost::scene {
                 const wlr_surface* s = b->surface();
                 if (pixman_region32_not_empty(const_cast<pixman_region32_t*>(&s->opaque_region)) &&
                     s->current.width == b->effective_width() && s->current.height == b->effective_height()) {
-                    int bx = 0;
-                    int by = 0;
-                    static_cast<void>(b->coords(bx, by));
                     pixman_region32_t op;
                     pixman_region32_init(&op);
                     pixman_region32_copy(&op, const_cast<pixman_region32_t*>(&s->opaque_region));
-                    pixman_region32_translate(&op, bx, by);
+                    pixman_region32_translate(&op, it->origin_x, it->origin_y);
                     pixman_region32_t clip_r;
                     pixman_region32_init_rect(&clip_r, it->vis.x, it->vis.y, static_cast<unsigned>(it->vis.width),
                                               static_cast<unsigned>(it->vis.height));
                     pixman_region32_intersect(&op, &op, &clip_r);
                     if (it->round_clip && it->round_clip->radius > 0.0f) {
-                        subtract_rounded_corners(&op, it->round_clip->box, it->round_clip->radius);
+                        clip_opaque_to_round_clip(&op, *it->round_clip);
                     }
                     pixman_region32_union(&occluded, &occluded, &op);
                     pixman_region32_fini(&clip_r);
