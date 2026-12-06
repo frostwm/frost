@@ -40,11 +40,10 @@ function(generate_protocol proto)
         VERBATIM
     )
 
-    target_sources(frost PRIVATE "${header_out}")
+    target_sources(frost_lib PRIVATE "${header_out}")
 endfunction()
 
-add_executable(frost
-        src/main.cpp
+add_library(frost_lib STATIC
         src/compositor.cpp
         src/bell.cpp
         src/ui/render.cpp
@@ -85,17 +84,27 @@ add_executable(frost
         src/ipc/server.cpp
 )
 
-target_include_directories(frost PRIVATE include "${GEN_PROTO_DIR}")
-target_link_libraries(frost PRIVATE PkgConfig::DEPS kdlpp nlohmann_json::nlohmann_json)
-target_compile_definitions(frost PRIVATE FROST_VERSION="${PROJECT_VERSION}")
-target_compile_options(frost PRIVATE -Wall -Wextra -Wno-c23-extensions)
+target_include_directories(frost_lib PUBLIC include "${GEN_PROTO_DIR}")
+target_link_libraries(frost_lib PUBLIC PkgConfig::DEPS kdlpp nlohmann_json::nlohmann_json)
+target_compile_definitions(frost_lib PUBLIC FROST_VERSION="${PROJECT_VERSION}")
+target_compile_options(frost_lib PRIVATE -Wall -Wextra -Wno-c23-extensions)
 
 generate_protocol(wlr-layer-shell-unstable-v1)
 generate_protocol(wlr-output-power-management-unstable-v1)
 
+add_executable(frost src/main.cpp)
+target_link_libraries(frost PRIVATE frost_lib)
+target_compile_options(frost PRIVATE -Wall -Wextra)
+
 add_executable(frostctl src/ipc/client.cpp)
 target_link_libraries(frostctl PRIVATE nlohmann_json::nlohmann_json)
 target_compile_options(frostctl PRIVATE -Wall -Wextra)
+
+option(FROST_BUILD_TESTS "Build Frost unit tests" ON)
+if(FROST_BUILD_TESTS)
+    enable_testing()
+    add_subdirectory(tests)
+endif()
 
 include(GNUInstallDirs)
 

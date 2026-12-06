@@ -1,0 +1,109 @@
+#include "frost/animation.hpp"
+
+#include <gtest/gtest.h>
+
+#include <chrono>
+
+namespace frost {
+
+    namespace {
+
+        TEST(AnimationHelpersTest, StepDtClampsAndAppliesSlowdown) {
+            const TimePoint t0{};
+            const TimePoint t_small = t0 + std::chrono::milliseconds(16);
+            const TimePoint t_huge = t0 + std::chrono::seconds(5);
+
+            EXPECT_NEAR(step_dt(t0, t_small, 0.1, 1.0), 0.016, 1e-9);
+            EXPECT_NEAR(step_dt(t0, t_huge, 0.1, 1.0), 0.1, 1e-9);
+            EXPECT_NEAR(step_dt(t0, t_small, 0.1, 2.0), 0.008, 1e-9);
+            EXPECT_DOUBLE_EQ(step_dt(t_small, t0, 0.1, 1.0), 0.0);
+            EXPECT_NEAR(step_dt(t0, t_small, 0.1, 0.0), 16.0, 1e-6);
+        }
+
+        TEST(AnimationHelpersTest, ScaleAndCenterHelpers) {
+            EXPECT_DOUBLE_EQ(open_close_scale(-1.0), 0.90);
+            EXPECT_DOUBLE_EQ(open_close_scale(0.0), 0.90);
+            EXPECT_DOUBLE_EQ(open_close_scale(0.5), 0.95);
+            EXPECT_DOUBLE_EQ(open_close_scale(1.0), 1.00);
+            EXPECT_DOUBLE_EQ(open_close_scale(2.0), 1.00);
+
+            EXPECT_EQ(scaled_extent(100, 0.9), 90);
+            EXPECT_EQ(scaled_extent(1, 0.1), 1);
+            EXPECT_EQ(scaled_extent(0, 0.5), 1);
+
+            EXPECT_EQ(center_offset(100, 90), 5);
+            EXPECT_EQ(center_offset(100, 100), 0);
+        }
+
+        TEST(SpringTest, CriticallyDampedConvergesWithoutOvershoot) {
+            Spring spring(0.0, {.stiffness = 800.0, .damping_ratio = 1.0, .pos_epsilon = 0.01, .vel_epsilon = 0.01});
+            spring.set_target(100.0);
+
+            spring.advance(0.0);
+            spring.advance(-0.016);
+            EXPECT_DOUBLE_EQ(spring.value(), 0.0);
+            EXPECT_DOUBLE_EQ(spring.velocity(), 0.0);
+
+            double prev = spring.value();
+            for (int i = 0; i < 120 && !spring.is_settled(); ++i) {
+                spring.advance(1.0 / 60.0);
+                EXPECT_GE(spring.value(), prev - 1e-9);
+                EXPECT_LE(spring.value(), 100.0 + 1e-6);
+                prev = spring.value();
+            }
+
+            EXPECT_TRUE(spring.is_settled());
+            EXPECT_DOUBLE_EQ(spring.value(), 100.0);
+            EXPECT_DOUBLE_EQ(spring.velocity(), 0.0);
+        }
+
+        TEST(SpringTest, UnderdampedOvershootsAndSettles) {
+            Spring spring(0.0, {.stiffness = 400.0, .damping_ratio = 0.3, .pos_epsilon = 0.05, .vel_epsilon = 0.05});
+            spring.set_target(100.0);
+
+            bool overshot = false;
+            for (int i = 0; i < 300 && !spring.is_settled(); ++i) {
+                spring.advance(1.0 / 60.0);
+                if (spring.value() > 105.0) {
+                    overshot = true;
+                }
+            }
+
+            EXPECT_TRUE(overshot);
+            EXPECT_TRUE(spring.is_settled());
+            EXPECT_DOUBLE_EQ(spring.value(), 100.0);
+            EXPECT_DOUBLE_EQ(spring.velocity(), 0.0);
+        }
+
+        TEST(SpringTest, OverdampedApproachesMonotonicallyAndSettles) {
+            Spring spring(0.0, {.stiffness = 400.0, .damping_ratio = 2.0, .pos_epsilon = 0.05, .vel_epsilon = 0.05});
+            spring.set_target(100.0);
+
+            double prev = spring.value();
+            for (int i = 0; i < 600 && !spring.is_settled(); ++i) {
+                spring.advance(1.0 / 60.0);
+                EXPECT_GE(spring.value(), prev - 1e-9);
+                EXPECT_LE(spring.value(), 100.0 + 1e-6);
+                prev = spring.value();
+            }
+
+            EXPECT_TRUE(spring.is_settled());
+            EXPECT_DOUBLE_EQ(spring.value(), 100.0);
+            EXPECT_DOUBLE_EQ(spring.velocity(), 0.0);
+        }
+
+        TEST(SpringTest, ResetClearsVelocityAndSetsTarget) {
+            Spring spring(0.0);
+            spring.set_target(500.0);
+            spring.advance(0.016);
+            EXPECT_FALSE(spring.is_settled());
+
+            spring.reset(42.0);
+            EXPECT_DOUBLE_EQ(spring.value(), 42.0);
+            EXPECT_DOUBLE_EQ(spring.velocity(), 0.0);
+            EXPECT_TRUE(spring.is_settled());
+        }
+
+    }
+
+}
