@@ -231,7 +231,7 @@ namespace frost::output {
     void Manager::arrange_and_sync(bool arrange_disabled_workspaces) {
         for (const auto& out : m_outputs) {
             if (out->is_enabled()) {
-                out->arrange_layers();
+                out->arrange_layers(true);
             } else if (arrange_disabled_workspaces) {
                 for (const auto& ws : out->workspaces()) {
                     ws->arrange();
@@ -349,7 +349,7 @@ namespace frost::output {
 
         for (const auto& out : m_outputs) {
             if (out->is_enabled() && (out.get() == output || out->layout_box_changed())) {
-                out->arrange_layers();
+                out->arrange_layers(true);
             }
         }
 

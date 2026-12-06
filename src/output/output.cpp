@@ -369,9 +369,10 @@ namespace frost {
         }
     }
 
-    void Output::arrange_layers() {
+    void Output::arrange_layers(bool force_arrange_workspaces) {
         const wlr_box output_box = layout_box();
-        if (m_layout_box.width > 0 && m_layout_box.height > 0 && !wlr_box_equal(&m_layout_box, &output_box)) {
+        const bool layout_changed = !wlr_box_equal(&m_layout_box, &output_box);
+        if (m_layout_box.width > 0 && m_layout_box.height > 0 && layout_changed) {
             const int dx = output_box.x - m_layout_box.x;
             const int dy = output_box.y - m_layout_box.y;
             for (const auto& ws : m_workspaces) {
@@ -418,13 +419,16 @@ namespace frost {
         };
 
         configure(true);
+        const bool usable_changed = !wlr_box_equal(&m_usable_area, &usable_area);
         m_usable_area = usable_area;
         configure(false);
 
         m_compositor.update_popup_positions();
 
-        for (const auto& ws : m_workspaces) {
-            ws->arrange();
+        if (force_arrange_workspaces || layout_changed || usable_changed) {
+            for (const auto& ws : m_workspaces) {
+                ws->arrange();
+            }
         }
 
         m_compositor.update_cursor_focus();

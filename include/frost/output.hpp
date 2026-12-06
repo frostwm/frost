@@ -56,7 +56,7 @@ namespace frost {
         void add_layer(wlr_layer_surface_v1* layer_surface);
         void remove_layer(Layer* layer);
         void destroy_layers();
-        void arrange_layers();
+        void arrange_layers(bool force_arrange_workspaces = false);
         [[nodiscard]] std::span<const std::unique_ptr<Layer>> layers() const noexcept { return m_layers; }
 
         void set_lock_surface(wlr_session_lock_surface_v1* lock_surface);
