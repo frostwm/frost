@@ -291,6 +291,8 @@ namespace frost::scene {
 
         wlr_layer_surface_v1* m_layer_surface = nullptr;
         Tree* m_tree = nullptr;
+        uint32_t m_configured_width = 0;
+        uint32_t m_configured_height = 0;
         SignalHook m_tree_destroy_hook{};
     };
 

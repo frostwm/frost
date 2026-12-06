@@ -516,8 +516,14 @@ namespace frost::scene {
         }
 
         m_tree->set_position(box.x, box.y);
-        wlr_layer_surface_v1_configure(m_layer_surface, static_cast<uint32_t>(std::max(0, box.width)),
-                                       static_cast<uint32_t>(std::max(0, box.height)));
+        const auto width = static_cast<uint32_t>(std::max(0, box.width));
+        const auto height = static_cast<uint32_t>(std::max(0, box.height));
+        const bool needs_initial = !m_layer_surface->configured && wl_list_empty(&m_layer_surface->configure_list);
+        if (needs_initial || width != m_configured_width || height != m_configured_height) {
+            m_configured_width = width;
+            m_configured_height = height;
+            wlr_layer_surface_v1_configure(m_layer_surface, width, height);
+        }
     }
 
 }
