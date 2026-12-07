@@ -79,9 +79,11 @@ namespace frost {
             EXPECT_EQ(cfg.keyboard().repeat_rate, 25);
             EXPECT_EQ(cfg.keyboard().repeat_delay, 600);
             EXPECT_FALSE(cfg.keyboard().numlock);
+            EXPECT_TRUE(cfg.mouse().enabled);
             EXPECT_FALSE(cfg.mouse().natural_scroll);
             EXPECT_FALSE(cfg.mouse().accel_speed.has_value());
             EXPECT_FALSE(cfg.mouse().accel_profile.has_value());
+            EXPECT_TRUE(cfg.touchpad().enabled);
             EXPECT_FALSE(cfg.touchpad().tap_to_click);
             EXPECT_FALSE(cfg.touchpad().natural_scroll);
             EXPECT_FALSE(cfg.touchpad().accel_speed.has_value());
@@ -125,11 +127,13 @@ namespace frost {
                         rules "evdev"
                     }
                     mouse {
+                        off
                         natural-scroll
                         accel-speed 0.5
                         accel-profile "flat"
                     }
                     touchpad {
+                        off #true
                         tap-to-click
                         natural-scroll #true
                         accel-speed -0.25
@@ -182,11 +186,13 @@ namespace frost {
             EXPECT_EQ(cfg.keyboard().model, "pc105");
             EXPECT_EQ(cfg.keyboard().rules, "evdev");
 
+            EXPECT_FALSE(cfg.mouse().enabled);
             EXPECT_TRUE(cfg.mouse().natural_scroll);
             EXPECT_EQ(cfg.mouse().accel_speed, std::optional<double>{0.5});
             EXPECT_EQ(cfg.mouse().accel_profile,
                       std::optional<libinput_config_accel_profile>{LIBINPUT_CONFIG_ACCEL_PROFILE_FLAT});
 
+            EXPECT_FALSE(cfg.touchpad().enabled);
             EXPECT_TRUE(cfg.touchpad().tap_to_click);
             EXPECT_TRUE(cfg.touchpad().natural_scroll);
             EXPECT_EQ(cfg.touchpad().accel_speed, std::optional<double>{-0.25});
@@ -230,12 +236,22 @@ namespace frost {
                 }
                 input {
                     middle-click-paste false
+                    mouse {
+                        off true
+                        off false
+                    }
+                    touchpad {
+                        off true
+                        off false
+                    }
                 }
             )");
 
             const Config cfg(nullptr, path);
             EXPECT_TRUE(cfg.animations().enabled);
             EXPECT_FALSE(cfg.middle_click_paste());
+            EXPECT_TRUE(cfg.mouse().enabled);
+            EXPECT_TRUE(cfg.touchpad().enabled);
         }
 
         TEST_F(ConfigTest, ParsesOutputsModesOverridesAndMatching) {
@@ -480,10 +496,12 @@ namespace frost {
                         repeat-delay 0
                     }
                     mouse {
+                        off "invalid"
                         accel-speed 1.5
                         accel-profile "bogus"
                     }
                     touchpad {
+                        off 123
                         accel-speed -2.0
                         accel-profile "unknown"
                     }
@@ -531,8 +549,10 @@ namespace frost {
             const Config cfg(nullptr, path);
             EXPECT_EQ(cfg.keyboard().repeat_rate, 25);
             EXPECT_EQ(cfg.keyboard().repeat_delay, 600);
+            EXPECT_TRUE(cfg.mouse().enabled);
             EXPECT_FALSE(cfg.mouse().accel_speed.has_value());
             EXPECT_FALSE(cfg.mouse().accel_profile.has_value());
+            EXPECT_TRUE(cfg.touchpad().enabled);
             EXPECT_FALSE(cfg.touchpad().accel_speed.has_value());
             EXPECT_FALSE(cfg.touchpad().accel_profile.has_value());
             EXPECT_EQ(cfg.cursor().size, 24U);

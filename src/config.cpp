@@ -417,6 +417,12 @@ namespace frost {
             log_error("{} requires a boolean or no argument", name);
         }
 
+        void parse_off(const kdl::Node& node, bool& enabled) {
+            bool off = !enabled;
+            parse_bool(node, off);
+            enabled = !off;
+        }
+
         void parse_keyboard(KeyboardConfig& keyboard, const kdl::Node& keyboard_node) {
             for (const auto& child : keyboard_node.children()) {
                 std::string_view name = node_name(child);
@@ -457,7 +463,9 @@ namespace frost {
         void parse_mouse(MouseConfig& mouse, const kdl::Node& mouse_node) {
             for (const auto& child : mouse_node.children()) {
                 std::string_view name = node_name(child);
-                if (iequals(name, "natural-scroll")) {
+                if (iequals(name, "off")) {
+                    parse_off(child, mouse.enabled);
+                } else if (iequals(name, "natural-scroll")) {
                     parse_bool(child, mouse.natural_scroll);
                 } else if (iequals(name, "accel-speed")) {
                     parse_accel_speed(child, mouse.accel_speed);
@@ -472,7 +480,9 @@ namespace frost {
         void parse_touchpad(TouchpadConfig& touchpad, const kdl::Node& touchpad_node) {
             for (const auto& child : touchpad_node.children()) {
                 std::string_view name = node_name(child);
-                if (iequals(name, "tap-to-click")) {
+                if (iequals(name, "off")) {
+                    parse_off(child, touchpad.enabled);
+                } else if (iequals(name, "tap-to-click")) {
                     parse_bool(child, touchpad.tap_to_click);
                 } else if (iequals(name, "natural-scroll")) {
                     parse_bool(child, touchpad.natural_scroll);
@@ -594,9 +604,7 @@ namespace frost {
             for (const auto& child : output_node.children()) {
                 std::string_view name = node_name(child);
                 if (iequals(name, "off")) {
-                    bool off = !cfg.enabled;
-                    parse_bool(child, off);
-                    cfg.enabled = !off;
+                    parse_off(child, cfg.enabled);
                 } else if (iequals(name, "mode")) {
                     parse_output_mode(child, cfg.mode);
                 } else if (iequals(name, "scale")) {
@@ -770,9 +778,7 @@ namespace frost {
             for (const auto& child : animations_node.children()) {
                 std::string_view name = node_name(child);
                 if (iequals(name, "off")) {
-                    bool off = !animations.enabled;
-                    parse_bool(child, off);
-                    animations.enabled = !off;
+                    parse_off(child, animations.enabled);
                 } else if (iequals(name, "slowdown")) {
                     parse_double(child, animations.slowdown, 0.001, 100.0);
                 } else {

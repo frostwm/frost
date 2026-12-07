@@ -23,6 +23,18 @@ namespace frost::input {
         }
 
         const bool is_touchpad = libinput_device_config_tap_get_finger_count(handle) > 0;
+        if (const uint32_t send_modes = libinput_device_config_send_events_get_modes(handle); send_modes != 0) {
+            const bool enabled = is_touchpad ? touchpad_config.enabled : mouse_config.enabled;
+            if (!enabled) {
+                if ((send_modes & LIBINPUT_CONFIG_SEND_EVENTS_DISABLED) != 0) {
+                    libinput_device_config_send_events_set_mode(handle, LIBINPUT_CONFIG_SEND_EVENTS_DISABLED);
+                }
+            } else {
+                libinput_device_config_send_events_set_mode(
+                    handle, libinput_device_config_send_events_get_default_mode(handle));
+            }
+        }
+
         if (is_touchpad) {
             const auto tap = touchpad_config.tap_to_click ? LIBINPUT_CONFIG_TAP_ENABLED : LIBINPUT_CONFIG_TAP_DISABLED;
             libinput_device_config_tap_set_enabled(handle, tap);

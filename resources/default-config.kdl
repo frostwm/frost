@@ -23,12 +23,14 @@ input {
     }
 
     mouse {
+        // off
         // natural-scroll
         // accel-speed 0.0
         // accel-profile "adaptive"
     }
 
     touchpad {
+        // off
         tap-to-click
         natural-scroll
         // accel-speed 0.0

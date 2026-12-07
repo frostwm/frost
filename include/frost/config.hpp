@@ -29,12 +29,14 @@ namespace frost {
     };
 
     struct MouseConfig {
+        bool enabled = true;
         bool natural_scroll = false;
         std::optional<double> accel_speed;
         std::optional<libinput_config_accel_profile> accel_profile;
     };
 
     struct TouchpadConfig {
+        bool enabled = true;
         bool tap_to_click = false;
         bool natural_scroll = false;
         std::optional<double> accel_speed;
