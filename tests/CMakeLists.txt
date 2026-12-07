@@ -10,6 +10,7 @@ add_executable(frost_unit_tests
     render_test.cpp
     util_test.cpp
     listener_test.cpp
+    ui_test.cpp
 )
 
 target_link_libraries(frost_unit_tests PRIVATE frost_lib GTest::gtest_main)
