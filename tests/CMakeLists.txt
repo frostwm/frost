@@ -7,7 +7,7 @@ add_executable(frost_unit_tests
     scene_test.cpp
     layout_test.cpp
     animation_test.cpp
-    formats_test.cpp
+    render_test.cpp
     util_test.cpp
     listener_test.cpp
 )
