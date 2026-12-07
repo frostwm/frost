@@ -1,3 +1,4 @@
+#include "env.hpp"
 #include "frost/config.hpp"
 
 #include <gtest/gtest.h>
@@ -373,7 +374,7 @@ namespace frost {
             EXPECT_NE(find_bind(alt_cfg.keybinds(), WLR_MODIFIER_LOGO, XKB_KEY_q), nullptr);
         }
 
-        TEST_F(ConfigTest, ParsesEnvironmentOverridesUnsetsAndAutostart) {
+        TEST_F(ConfigTest, ParsesEnvironmentOverridesAndUnsets) {
             const auto path = write_config(R"(
                 environment {
                     FOO "first"
@@ -382,10 +383,6 @@ namespace frost {
                     UNSET #null
                     EMPTY
                     "BAD=NAME" "ignored"
-                }
-                autostart {
-                    spawn "waybar" "--bar" "top"
-                    spawn-sh "notify-send ready"
                 }
             )");
 
@@ -399,12 +396,25 @@ namespace frost {
             EXPECT_FALSE(cfg.environment()[2].value.has_value());
             EXPECT_EQ(cfg.environment()[3].name, "EMPTY");
             EXPECT_FALSE(cfg.environment()[3].value.has_value());
+        }
 
+        TEST_F(ConfigTest, ParsesAutostartActions) {
+            const auto path = write_config(R"(
+                autostart {
+                    spawn "waybar" "--bar" "top"
+                    spawn-sh "notify-send ready"
+                }
+            )");
+
+            const Config cfg(nullptr, path);
             ASSERT_EQ(cfg.autostart().size(), 2U);
             ASSERT_TRUE(std::holds_alternative<action::Spawn>(cfg.autostart()[0]));
             EXPECT_EQ(std::get<action::Spawn>(cfg.autostart()[0]).program, "waybar");
+            EXPECT_EQ(std::get<action::Spawn>(cfg.autostart()[0]).args, (std::vector<std::string>{"--bar", "top"}));
             ASSERT_TRUE(std::holds_alternative<action::Spawn>(cfg.autostart()[1]));
             EXPECT_EQ(std::get<action::Spawn>(cfg.autostart()[1]).program, "/bin/sh");
+            EXPECT_EQ(std::get<action::Spawn>(cfg.autostart()[1]).args,
+                      (std::vector<std::string>{"-c", "notify-send ready"}));
         }
 
         TEST_F(ConfigTest, ReloadUpdatesValidConfigAndPreservesPreviousOnError) {
@@ -460,6 +470,104 @@ namespace frost {
             wl_event_loop_dispatch(loop.get(), 100);
             EXPECT_EQ(reload_count, 2);
             EXPECT_EQ(cfg.layout().gaps.inner, 20);
+        }
+
+        TEST_F(ConfigTest, RejectsOutOfRangeAndInvalidValues) {
+            const auto path = write_config(R"(
+                input {
+                    keyboard {
+                        repeat-rate -5
+                        repeat-delay 0
+                    }
+                    mouse {
+                        accel-speed 1.5
+                        accel-profile "bogus"
+                    }
+                    touchpad {
+                        accel-speed -2.0
+                        accel-profile "unknown"
+                    }
+                }
+                cursor {
+                    size 0
+                }
+                layout {
+                    mode "grid"
+                    gaps {
+                        inner -3
+                        outer -4
+                    }
+                    border {
+                        width -2
+                        active-color "#12345"
+                        inactive-color "not-a-color"
+                        urgent-color "#12345g"
+                    }
+                }
+                decoration {
+                    rounding {
+                        radius -1
+                        power 0.5
+                    }
+                }
+                animations {
+                    slowdown 0.0
+                }
+                output "DP-1" {
+                    scale 20.0
+                    transform "invalid"
+                    position 3000000000 0
+                }
+                binds {
+                    Mod+H { focus-window "diagonal"; }
+                    Mod+J { swap-window "sideways"; }
+                    Mod+K { unknown-action; }
+                    Mod+1 { focus-workspace 0; }
+                    Mod+2 { move-window-to-workspace 0; }
+                    Mod+3 { quit "bogus"; }
+                }
+            )");
+
+            const Config cfg(nullptr, path);
+            EXPECT_EQ(cfg.keyboard().repeat_rate, 25);
+            EXPECT_EQ(cfg.keyboard().repeat_delay, 600);
+            EXPECT_FALSE(cfg.mouse().accel_speed.has_value());
+            EXPECT_FALSE(cfg.mouse().accel_profile.has_value());
+            EXPECT_FALSE(cfg.touchpad().accel_speed.has_value());
+            EXPECT_FALSE(cfg.touchpad().accel_profile.has_value());
+            EXPECT_EQ(cfg.cursor().size, 24U);
+            EXPECT_EQ(cfg.layout().mode, Layout::Dwindle);
+            EXPECT_EQ(cfg.layout().gaps.inner, 0);
+            EXPECT_EQ(cfg.layout().gaps.outer, 0);
+            const BorderConfig default_border{};
+            EXPECT_EQ(cfg.layout().border.width, 0);
+            EXPECT_EQ(cfg.layout().border.active_color, default_border.active_color);
+            EXPECT_EQ(cfg.layout().border.inactive_color, default_border.inactive_color);
+            EXPECT_EQ(cfg.layout().border.urgent_color, default_border.urgent_color);
+            EXPECT_EQ(cfg.decoration().rounding.radius, 0);
+            EXPECT_FLOAT_EQ(cfg.decoration().rounding.power, 2.0f);
+            EXPECT_DOUBLE_EQ(cfg.animations().slowdown, 1.0);
+            EXPECT_TRUE(cfg.keybinds().empty());
+
+            char dp1_name[] = "DP-1";
+            const wlr_output dp1 = make_test_output(dp1_name);
+            const OutputConfig* dp1_cfg = cfg.output_config(&dp1);
+            ASSERT_NE(dp1_cfg, nullptr);
+            EXPECT_FLOAT_EQ(dp1_cfg->scale, 1.0f);
+            EXPECT_EQ(dp1_cfg->transform, WL_OUTPUT_TRANSFORM_NORMAL);
+            EXPECT_FALSE(dp1_cfg->position.has_value());
+        }
+
+        TEST_F(ConfigTest, GeneratesDefaultConfigUnderXdgConfigHome) {
+            const std::string xdg_str = m_dir.string();
+            const test::ScopedEnv xdg_env("XDG_CONFIG_HOME", xdg_str.c_str());
+
+            const Config cfg(nullptr, std::nullopt);
+
+            const auto expected_path = m_dir / "frost" / "config.kdl";
+            ASSERT_TRUE(std::filesystem::exists(expected_path));
+            EXPECT_GT(std::filesystem::file_size(expected_path), 0U);
+            EXPECT_FALSE(cfg.keybinds().empty());
         }
 
     }

@@ -104,6 +104,51 @@ namespace frost {
             EXPECT_TRUE(spring.is_settled());
         }
 
+        TEST(SpringTest, DownwardTravelConvergesMonotonically) {
+            Spring spring(100.0, {.stiffness = 800.0, .damping_ratio = 1.0, .pos_epsilon = 0.01, .vel_epsilon = 0.01});
+            spring.set_target(-50.0);
+
+            double prev = spring.value();
+            for (int i = 0; i < 120 && !spring.is_settled(); ++i) {
+                spring.advance(1.0 / 60.0);
+                EXPECT_LE(spring.value(), prev + 1e-9);
+                EXPECT_GE(spring.value(), -50.0 - 1e-6);
+                prev = spring.value();
+            }
+
+            EXPECT_TRUE(spring.is_settled());
+            EXPECT_DOUBLE_EQ(spring.value(), -50.0);
+            EXPECT_DOUBLE_EQ(spring.velocity(), 0.0);
+        }
+
+        TEST(SpringTest, InitialVelocityDeflectsAndReturnsToTarget) {
+            Spring spring(0.0, {.stiffness = 400.0, .damping_ratio = 1.0, .pos_epsilon = 0.01, .vel_epsilon = 0.01});
+            spring.reset(0.0, 200.0);
+
+            EXPECT_FALSE(spring.is_settled());
+            spring.advance(1.0 / 60.0);
+            EXPECT_GT(spring.value(), 0.0);
+
+            for (int i = 0; i < 200 && !spring.is_settled(); ++i) {
+                spring.advance(1.0 / 60.0);
+            }
+
+            EXPECT_TRUE(spring.is_settled());
+            EXPECT_DOUBLE_EQ(spring.value(), 0.0);
+            EXPECT_DOUBLE_EQ(spring.velocity(), 0.0);
+        }
+
+        TEST(SpringTest, AlreadySettledTargetSnapsImmediately) {
+            Spring spring(10.0, {.stiffness = 800.0, .damping_ratio = 1.0, .pos_epsilon = 0.1, .vel_epsilon = 0.1});
+            spring.reset(10.0, 0.05);
+            spring.set_target(10.05);
+
+            EXPECT_TRUE(spring.is_settled());
+            spring.advance(1.0 / 60.0);
+            EXPECT_DOUBLE_EQ(spring.value(), 10.05);
+            EXPECT_DOUBLE_EQ(spring.velocity(), 0.0);
+        }
+
     }
 
 }
