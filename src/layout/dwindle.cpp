@@ -1,5 +1,4 @@
 #include "frost/layout.hpp"
-#include "frost/window.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -89,18 +88,16 @@ namespace frost::layout {
             return projected_box(node->second.get(), second_box, target, inner_gap);
         }
 
-        void apply_geometries(const Node* node, int border_width) noexcept {
+        void collect_placements(const Node* node, int border_width, std::vector<Placement>& out) {
             if (!node) {
                 return;
             }
             if (node->is_leaf()) {
-                if (node->window->is_tiled()) {
-                    node->window->set_geometry(inset_border(node->box, border_width));
-                }
+                out.push_back({.window = node->window, .box = inset_border(node->box, border_width)});
                 return;
             }
-            apply_geometries(node->first.get(), border_width);
-            apply_geometries(node->second.get(), border_width);
+            collect_placements(node->first.get(), border_width, out);
+            collect_placements(node->second.get(), border_width, out);
         }
 
         [[nodiscard]] Node* rightmost_leaf(Node* node) noexcept {
@@ -110,17 +107,18 @@ namespace frost::layout {
             return node;
         }
 
-        [[nodiscard]] Window* find_leaf_at(const Node* node, double x, double y) noexcept {
+        [[nodiscard]] Window* find_leaf_at(std::span<Window* const> tiled_windows, const Node* node, double x,
+                                           double y) noexcept {
             if (!node || !wlr_box_contains_point(&node->box, x, y)) {
                 return nullptr;
             }
             if (node->is_leaf()) {
-                return node->window->is_tiled() ? node->window : nullptr;
+                return std::ranges::contains(tiled_windows, node->window) ? node->window : nullptr;
             }
-            if (Window* hit = find_leaf_at(node->first.get(), x, y)) {
+            if (Window* hit = find_leaf_at(tiled_windows, node->first.get(), x, y)) {
                 return hit;
             }
-            return find_leaf_at(node->second.get(), x, y);
+            return find_leaf_at(tiled_windows, node->second.get(), x, y);
         }
 
         [[nodiscard]] size_t focus_rank(std::span<Window* const> focus_stack, const Window* window) noexcept {
@@ -140,10 +138,10 @@ namespace frost::layout {
                 return (it != m_leaves.end()) ? it->second : nullptr;
             }
 
-            void arrange(const Context& ctx) override {
+            [[nodiscard]] std::vector<Placement> arrange(const Context& ctx) override {
                 std::vector<const Window*> stale;
                 for (const auto& [win, _] : m_leaves) {
-                    if (!std::ranges::contains(ctx.windows, win) || !win->is_tiled()) {
+                    if (!std::ranges::contains(ctx.windows, win)) {
                         stale.push_back(win);
                     }
                 }
@@ -151,9 +149,9 @@ namespace frost::layout {
                     remove_leaf(win);
                 }
 
-                const size_t tiled_count = static_cast<size_t>(std::ranges::count_if(ctx.windows, &Window::is_tiled));
+                const size_t tiled_count = ctx.windows.size();
                 if (tiled_count == 0) {
-                    return;
+                    return {};
                 }
 
                 const WorkArea area = work_area(ctx.usable, ctx.config, tiled_count <= 1);
@@ -162,14 +160,18 @@ namespace frost::layout {
                     compute_boxes(m_root.get(), area.box, ctx.config.gaps.inner);
                 }
 
-                const std::span<Window* const> split_stack = seeding ? std::span<Window* const>{} : ctx.focus_stack;
+                const std::span<Window* const> split_stack =
+                    seeding ? std::span<Window* const>{} : std::span<Window* const>{ctx.focus_stack};
                 for (Window* w : ctx.windows) {
-                    if (w->is_tiled() && !m_leaves.contains(w)) {
+                    if (w && !m_leaves.contains(w)) {
                         insert_window(w, split_stack, area.box, ctx.config.gaps.inner);
                     }
                 }
 
-                apply_geometries(m_root.get(), area.border_width);
+                std::vector<Placement> placements;
+                placements.reserve(tiled_count);
+                collect_placements(m_root.get(), area.border_width, placements);
+                return placements;
             }
 
             void on_window_removed(const Window* window, size_t /*remaining_non_floating*/) noexcept override {
@@ -190,8 +192,7 @@ namespace frost::layout {
             }
 
             [[nodiscard]] wlr_box next_tile_box(const Context& ctx) const noexcept override {
-                const size_t tiled_count = static_cast<size_t>(std::ranges::count_if(ctx.windows, &Window::is_tiled));
-                if (tiled_count == 0 || !m_root) {
+                if (ctx.windows.empty() || !m_root) {
                     return solitary_box(ctx.usable, ctx.config);
                 }
 
@@ -217,15 +218,16 @@ namespace frost::layout {
                 return neighbor_in_direction(ctx, focused, dir);
             }
 
-            [[nodiscard]] Window* window_at(const Context& /*ctx*/, double x, double y) const noexcept override {
+            [[nodiscard]] Window* window_at(const Context& ctx, double x, double y) const noexcept override {
                 if (!m_root || m_root->is_leaf()) {
                     return nullptr;
                 }
-                return find_leaf_at(m_root.get(), x, y);
+                return find_leaf_at(ctx.windows, m_root.get(), x, y);
             }
 
             [[nodiscard]] std::unique_ptr<ResizeSession> begin_resize(const Context& ctx, Window* window,
-                                                                      double cursor_x, double cursor_y) override;
+                                                                      const wlr_box& window_box, double cursor_x,
+                                                                      double cursor_y) override;
 
         private:
             [[nodiscard]] Node* split_target(std::span<Window* const> focus_stack) const noexcept {
@@ -321,7 +323,7 @@ namespace frost::layout {
                 for (const auto& entry : m_leaves) {
                     const Node* cand = entry.second;
                     Window* cand_win = cand->window;
-                    if (cand == src || !cand_win->is_tiled()) {
+                    if (cand == src || !std::ranges::contains(ctx.windows, cand_win)) {
                         continue;
                     }
                     const wlr_box& c = cand->box;
@@ -434,7 +436,8 @@ namespace frost::layout {
             float m_initial_v_ratio = 0.5f;
         };
 
-        std::unique_ptr<ResizeSession> Dwindle::begin_resize(const Context& /*ctx*/, Window* window, double cursor_x,
+        std::unique_ptr<ResizeSession> Dwindle::begin_resize(const Context& /*ctx*/, Window* window,
+                                                             const wlr_box& /*window_box*/, double cursor_x,
                                                              double cursor_y) {
             const Node* leaf = find_leaf(window);
             if (!leaf || m_leaves.size() <= 1) {

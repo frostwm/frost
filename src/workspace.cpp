@@ -10,6 +10,7 @@
 #include <cstddef>
 #include <format>
 #include <string>
+#include <utility>
 
 namespace frost {
 
@@ -196,10 +197,26 @@ namespace frost {
         m_layout = layout::create(mode);
     }
 
-    layout::Context Workspace::layout_context() const noexcept {
+    layout::Context Workspace::layout_context() const {
+        std::vector<Window*> tiled_windows;
+        tiled_windows.reserve(m_windows.size());
+        for (Window* w : m_windows) {
+            if (w->is_tiled()) {
+                tiled_windows.push_back(w);
+            }
+        }
+
+        std::vector<Window*> tiled_focus_stack;
+        tiled_focus_stack.reserve(tiled_windows.size());
+        for (Window* w : m_focus_stack) {
+            if (w->is_tiled()) {
+                tiled_focus_stack.push_back(w);
+            }
+        }
+
         return {
-            .windows = m_windows,
-            .focus_stack = m_focus_stack,
+            .windows = std::move(tiled_windows),
+            .focus_stack = std::move(tiled_focus_stack),
             .usable = m_output.usable_area(),
             .config = m_output.compositor().config().layout(),
         };
@@ -227,7 +244,9 @@ namespace frost {
             }
         }
 
-        m_layout->arrange(layout_context());
+        for (const auto& [window, box] : m_layout->arrange(layout_context())) {
+            window->set_geometry(box);
+        }
     }
 
     void Workspace::restack(bool update_popups) {
@@ -393,7 +412,7 @@ namespace frost {
         return static_cast<size_t>(std::ranges::count_if(m_windows, &Window::is_tiled));
     }
 
-    wlr_box Workspace::next_tile_box() const noexcept {
+    wlr_box Workspace::next_tile_box() const {
         return m_layout->next_tile_box(layout_context());
     }
 
@@ -449,7 +468,10 @@ namespace frost {
 
     std::unique_ptr<layout::ResizeSession> Workspace::begin_tiled_resize(Window* window, double cursor_x,
                                                                          double cursor_y) {
-        return m_layout->begin_resize(layout_context(), window, cursor_x, cursor_y);
+        if (!window) {
+            return nullptr;
+        }
+        return m_layout->begin_resize(layout_context(), window, window->visible_box(), cursor_x, cursor_y);
     }
 
     bool Workspace::is_resizing() const noexcept {

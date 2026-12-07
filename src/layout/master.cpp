@@ -1,11 +1,11 @@
 #include "frost/layout.hpp"
-#include "frost/window.hpp"
 
 #include <algorithm>
 #include <cmath>
 #include <cstddef>
-#include <span>
+#include <optional>
 #include <unordered_map>
+#include <vector>
 
 namespace frost::layout {
 
@@ -31,17 +31,6 @@ namespace frost::layout {
                 return (total_stack_weight > 0.0f) ? total_stack_weight
                                                    : static_cast<float>(tiled_count > 1 ? tiled_count - 1 : 0);
             }
-        };
-
-        struct Neighbors {
-            Window* master = nullptr;
-            Window* first_stack = nullptr;
-            Window* last = nullptr;
-            Window* prev = nullptr;
-            Window* next = nullptr;
-            size_t count = 0;
-            size_t index = 0;
-            bool found = false;
         };
 
         [[nodiscard]] int stack_slot_height(int avail_h, float weight, float total_weight) noexcept {
@@ -76,34 +65,21 @@ namespace frost::layout {
             return m;
         }
 
-        [[nodiscard]] Neighbors tiled_neighbors(std::span<Window* const> windows, const Window* target) noexcept {
-            Neighbors n;
-            for (Window* w : windows) {
-                if (!w->is_tiled()) {
-                    continue;
-                }
-                if (n.count == 0) {
-                    n.master = w;
-                } else if (n.count == 1) {
-                    n.first_stack = w;
-                }
-                if (w == target) {
-                    n.found = true;
-                    n.index = n.count;
-                    n.prev = n.last;
-                } else if (n.found && !n.next) {
-                    n.next = w;
-                }
-                n.last = w;
-                ++n.count;
+        [[nodiscard]] std::optional<size_t> tiled_index(const Context& ctx, const Window* window) noexcept {
+            if (!window || ctx.windows.size() <= 1) {
+                return std::nullopt;
             }
-            return n;
+            const auto it = std::ranges::find(ctx.windows, window);
+            if (it == ctx.windows.end()) {
+                return std::nullopt;
+            }
+            return static_cast<size_t>(it - ctx.windows.begin());
         }
 
-        [[nodiscard]] Window* top_stack_window(std::span<Window* const> focus_stack, const Window* master,
-                                               Window* fallback) noexcept {
-            auto it = std::ranges::find_if(focus_stack, [&](const Window* w) { return w != master && w->is_tiled(); });
-            return (it != focus_stack.end()) ? *it : fallback;
+        [[nodiscard]] Window* top_stack_window(const Context& ctx, const Window* master, Window* fallback) noexcept {
+            auto it = std::ranges::find_if(
+                ctx.focus_stack, [&](const Window* w) { return w != master && std::ranges::contains(ctx.windows, w); });
+            return (it != ctx.focus_stack.end()) ? *it : fallback;
         }
 
         class Master final : public Base {
@@ -127,34 +103,28 @@ namespace frost::layout {
             }
 
             [[nodiscard]] Metrics metrics(const Context& ctx) const noexcept {
-                size_t count = 0;
-                Window* master = nullptr;
+                const size_t count = ctx.windows.size();
                 float raw_stack_weight = 0.0f;
-                for (Window* w : ctx.windows) {
-                    if (!w->is_tiled()) {
-                        continue;
-                    }
-                    if (count == 0) {
-                        master = w;
-                    } else {
-                        raw_stack_weight += weight_of(w);
-                    }
-                    ++count;
+                for (size_t i = 1; i < count; ++i) {
+                    raw_stack_weight += weight_of(ctx.windows[i]);
                 }
                 Metrics m = compute_metrics(ctx.usable, count, ctx.config, m_master_factor, raw_stack_weight);
-                m.master = master;
+                m.master = (count > 0) ? ctx.windows[0] : nullptr;
                 return m;
             }
 
-            void arrange(const Context& ctx) override {
+            [[nodiscard]] std::vector<Placement> arrange(const Context& ctx) override {
+                std::vector<Placement> placements;
                 const Metrics m = metrics(ctx);
                 if (m.tiled_count == 0) {
-                    return;
+                    return placements;
                 }
-                for_each_tiled_slot(ctx.windows, m, [](Window* w, const wlr_box& box) {
-                    w->set_geometry(box);
+                placements.reserve(m.tiled_count);
+                for_each_tiled_slot(ctx, m, [&](Window* w, const wlr_box& box) {
+                    placements.push_back({.window = w, .box = box});
                     return true;
                 });
+                return placements;
             }
 
             void on_window_removed(const Window* window, size_t remaining_non_floating) noexcept override {
@@ -185,17 +155,8 @@ namespace frost::layout {
                 const float effective_weight = m.effective_stack_weight();
 
                 int cur_y = m.area_y;
-                if (cur.tiled_count > 1) {
-                    size_t idx = 0;
-                    for (Window* w : ctx.windows) {
-                        if (!w->is_tiled()) {
-                            continue;
-                        }
-                        if (idx > 0) {
-                            cur_y += stack_slot_height(m.avail_h, weight_of(w), effective_weight) + m.inner_gap;
-                        }
-                        ++idx;
-                    }
+                for (size_t i = 1; i < ctx.windows.size(); ++i) {
+                    cur_y += stack_slot_height(m.avail_h, weight_of(ctx.windows[i]), effective_weight) + m.inner_gap;
                 }
 
                 const int height = std::max(1, (m.area_y + m.area_h) - cur_y);
@@ -204,78 +165,82 @@ namespace frost::layout {
 
             [[nodiscard]] Window* floating_fallback(const Context& ctx, Direction dir,
                                                     Window* top_tiled) const noexcept override {
-                if (dir != Direction::Left && dir != Direction::Right) {
-                    return top_tiled;
-                }
-                const Neighbors n = tiled_neighbors(ctx.windows, nullptr);
-                if (n.count <= 1) {
+                if ((dir != Direction::Left && dir != Direction::Right) || ctx.windows.size() <= 1) {
                     return top_tiled;
                 }
                 if (dir == Direction::Left) {
-                    return n.master;
+                    return ctx.windows[0];
                 }
-                return top_stack_window(ctx.focus_stack, n.master, n.first_stack);
+                return top_stack_window(ctx, ctx.windows[0], ctx.windows[1]);
             }
 
             [[nodiscard]] Window* window_in_direction(const Context& ctx, const Window* focused, Direction dir,
                                                       bool has_adj_output) const noexcept override {
-                const Neighbors n = tiled_neighbors(ctx.windows, focused);
-                if (n.count <= 1 || !n.found) {
+                const auto index = tiled_index(ctx, focused);
+                if (!index) {
                     return nullptr;
                 }
 
+                const size_t count = ctx.windows.size();
+                Window* master = ctx.windows[0];
+                Window* first_stack = ctx.windows[1];
+                Window* last = ctx.windows.back();
                 auto wrap = [&](Window* target) -> Window* { return has_adj_output ? nullptr : target; };
 
-                if (n.index == 0) {
+                if (*index == 0) {
                     switch (dir) {
                         case Direction::Right:
-                            return top_stack_window(ctx.focus_stack, n.master, n.first_stack);
+                            return top_stack_window(ctx, master, first_stack);
                         case Direction::Left:
                             return nullptr;
                         case Direction::Down:
-                            return wrap(n.first_stack);
+                            return wrap(first_stack);
                         case Direction::Up:
-                            return wrap(n.last);
+                            return wrap(last);
                     }
                     return nullptr;
                 }
 
                 switch (dir) {
                     case Direction::Left:
-                        return n.master;
+                        return master;
                     case Direction::Right:
                         return nullptr;
                     case Direction::Up:
-                        return (n.index == 1) ? wrap(n.last) : n.prev;
+                        return (*index == 1) ? wrap(last) : ctx.windows[*index - 1];
                     case Direction::Down:
-                        return (n.index == n.count - 1) ? wrap(n.first_stack) : n.next;
+                        return (*index == count - 1) ? wrap(first_stack) : ctx.windows[*index + 1];
                 }
                 return nullptr;
             }
 
             [[nodiscard]] Window* swap_target_in_direction(const Context& ctx, const Window* focused,
                                                            Direction dir) const noexcept override {
-                const Neighbors n = tiled_neighbors(ctx.windows, focused);
-                if (n.count <= 1 || !n.found) {
+                const auto index = tiled_index(ctx, focused);
+                if (!index) {
                     return nullptr;
                 }
 
-                if (n.index == 0) {
+                const size_t count = ctx.windows.size();
+                Window* master = ctx.windows[0];
+                Window* first_stack = ctx.windows[1];
+
+                if (*index == 0) {
                     if (dir == Direction::Right) {
-                        return top_stack_window(ctx.focus_stack, n.master, n.first_stack);
+                        return top_stack_window(ctx, master, first_stack);
                     }
                     return nullptr;
                 }
 
                 switch (dir) {
                     case Direction::Left:
-                        return n.master;
+                        return master;
                     case Direction::Right:
                         return nullptr;
                     case Direction::Up:
-                        return (n.index > 1) ? n.prev : nullptr;
+                        return (*index > 1) ? ctx.windows[*index - 1] : nullptr;
                     case Direction::Down:
-                        return n.next;
+                        return (*index + 1 < count) ? ctx.windows[*index + 1] : nullptr;
                 }
                 return nullptr;
             }
@@ -286,7 +251,7 @@ namespace frost::layout {
                     return nullptr;
                 }
                 Window* found = nullptr;
-                for_each_tiled_slot(ctx.windows, m, [&](Window* target, const wlr_box& slot) {
+                for_each_tiled_slot(ctx, m, [&](Window* target, const wlr_box& slot) {
                     if (wlr_box_contains_point(&slot, x, y)) {
                         found = target;
                         return false;
@@ -297,20 +262,18 @@ namespace frost::layout {
             }
 
             [[nodiscard]] std::unique_ptr<ResizeSession> begin_resize(const Context& ctx, Window* window,
-                                                                      double cursor_x, double cursor_y) override;
+                                                                      const wlr_box& window_box, double cursor_x,
+                                                                      double cursor_y) override;
 
         private:
             template <typename Fn>
-            void for_each_tiled_slot(std::span<Window* const> windows, const Metrics& m, const Fn& fn) const {
+            void for_each_tiled_slot(const Context& ctx, const Metrics& m, const Fn& fn) const {
                 const bool single_cell = (m.tiled_count <= 1);
                 const float effective_weight = m.effective_stack_weight();
 
-                size_t idx = 0;
                 int cur_y = m.area_y;
-                for (Window* w : windows) {
-                    if (!w->is_tiled()) {
-                        continue;
-                    }
+                for (size_t idx = 0; idx < ctx.windows.size(); ++idx) {
+                    Window* w = ctx.windows[idx];
                     wlr_box cell{};
                     if (single_cell || idx == 0) {
                         cell = {
@@ -329,7 +292,6 @@ namespace frost::layout {
                     if (!fn(w, inset_border(cell, m.border_width))) {
                         return;
                     }
-                    ++idx;
                 }
             }
 
@@ -337,19 +299,18 @@ namespace frost::layout {
             std::unordered_map<const Window*, float> m_weights;
         };
 
-        [[nodiscard]] uint32_t compute_resize_edges(const Neighbors& n, const Window* window, double cursor_x,
+        [[nodiscard]] uint32_t compute_resize_edges(size_t index, size_t count, const wlr_box& box, double cursor_x,
                                                     double cursor_y) noexcept {
-            if (n.index == 0) {
+            if (index == 0) {
                 return WLR_EDGE_RIGHT;
             }
 
-            const size_t stack_idx = n.index - 1;
-            const size_t stack_count = n.count - 1;
+            const size_t stack_idx = index - 1;
+            const size_t stack_count = count - 1;
             if (stack_count <= 1) {
                 return WLR_EDGE_LEFT;
             }
 
-            const wlr_box box = window->visible_box();
             uint32_t vert_edge = WLR_EDGE_NONE;
             if (stack_idx == 0) {
                 vert_edge = WLR_EDGE_BOTTOM;
@@ -402,7 +363,8 @@ namespace frost::layout {
                 }
 
                 if ((m_edges & (WLR_EDGE_TOP | WLR_EDGE_BOTTOM)) && m.tiled_count > 2 && m_top_win && m_bot_win &&
-                    m_top_win != m.master && m_bot_win != m.master && m_top_win->is_tiled() && m_bot_win->is_tiled()) {
+                    m_top_win != m.master && m_bot_win != m.master && std::ranges::contains(ctx.windows, m_top_win) &&
+                    std::ranges::contains(ctx.windows, m_bot_win)) {
                     if (m.total_stack_weight > 0.0f) {
                         const float sum_pair_weight = m_top_weight + m_bot_weight;
                         const float pair_h = static_cast<float>(m.avail_h) * (sum_pair_weight / m.total_stack_weight);
@@ -426,12 +388,12 @@ namespace frost::layout {
             }
 
             [[nodiscard]] bool is_valid(const Context& ctx) const noexcept override {
-                const Neighbors n = tiled_neighbors(ctx.windows, m_window);
-                if (n.count <= 1 || !n.found) {
+                if (ctx.windows.size() <= 1 || !std::ranges::contains(ctx.windows, m_window)) {
                     return false;
                 }
+                const Window* master = ctx.windows[0];
                 auto valid_stack_member = [&](const Window* w) {
-                    return !w || (w != n.master && std::ranges::contains(ctx.windows, w) && w->is_tiled());
+                    return !w || (w != master && std::ranges::contains(ctx.windows, w));
                 };
                 return valid_stack_member(m_top_win) && valid_stack_member(m_bot_win);
             }
@@ -451,27 +413,26 @@ namespace frost::layout {
             float m_bot_weight = 1.0f;
         };
 
-        std::unique_ptr<ResizeSession> Master::begin_resize(const Context& ctx, Window* window, double cursor_x,
+        std::unique_ptr<ResizeSession> Master::begin_resize(const Context& ctx, Window* window,
+                                                            const wlr_box& window_box, double cursor_x,
                                                             double cursor_y) {
-            if (!window) {
+            const auto index = tiled_index(ctx, window);
+            if (!index) {
                 return nullptr;
             }
-            const Neighbors n = tiled_neighbors(ctx.windows, window);
-            if (n.count <= 1 || !n.found) {
-                return nullptr;
-            }
-            const uint32_t edges = compute_resize_edges(n, window, cursor_x, cursor_y);
+            const size_t count = ctx.windows.size();
+            const uint32_t edges = compute_resize_edges(*index, count, window_box, cursor_x, cursor_y);
 
             Window* top_win = nullptr;
             Window* bot_win = nullptr;
             float top_weight = 1.0f;
             float bot_weight = 1.0f;
-            if (n.count > 2 && n.index > 0) {
-                if ((edges & WLR_EDGE_BOTTOM) && n.next) {
+            if (count > 2 && *index > 0) {
+                if ((edges & WLR_EDGE_BOTTOM) && *index + 1 < count) {
                     top_win = window;
-                    bot_win = n.next;
-                } else if ((edges & WLR_EDGE_TOP) && n.index > 1) {
-                    top_win = n.prev;
+                    bot_win = ctx.windows[*index + 1];
+                } else if ((edges & WLR_EDGE_TOP) && *index > 1) {
+                    top_win = ctx.windows[*index - 1];
                     bot_win = window;
                 }
                 if (top_win && bot_win) {

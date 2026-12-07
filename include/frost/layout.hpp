@@ -8,7 +8,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <memory>
-#include <span>
+#include <vector>
 
 namespace frost {
     class Window;
@@ -16,9 +16,14 @@ namespace frost {
 
 namespace frost::layout {
 
+    struct Placement {
+        Window* window = nullptr;
+        wlr_box box{};
+    };
+
     struct Context {
-        std::span<Window* const> windows;
-        std::span<Window* const> focus_stack;
+        std::vector<Window*> windows;
+        std::vector<Window*> focus_stack;
         wlr_box usable{};
         const LayoutConfig& config;
     };
@@ -102,7 +107,7 @@ namespace frost::layout {
         [[nodiscard]] virtual bool hides_unfocused() const noexcept { return false; }
         [[nodiscard]] virtual bool can_resize(size_t tiled_count) const noexcept { return tiled_count > 1; }
 
-        virtual void arrange(const Context& ctx) = 0;
+        [[nodiscard]] virtual std::vector<Placement> arrange(const Context& ctx) = 0;
         virtual void on_window_removed(const Window* /*window*/, size_t /*remaining_non_floating*/) noexcept {}
         virtual void on_windows_swapped(Window* /*a*/, Window* /*b*/) {}
 
@@ -121,6 +126,7 @@ namespace frost::layout {
             return nullptr;
         }
         [[nodiscard]] virtual std::unique_ptr<ResizeSession> begin_resize(const Context& /*ctx*/, Window* /*window*/,
+                                                                          const wlr_box& /*window_box*/,
                                                                           double /*cursor_x*/, double /*cursor_y*/) {
             return nullptr;
         }

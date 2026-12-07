@@ -51,7 +51,7 @@ namespace frost {
         void swap_tiled_at(Window* window, double cursor_x, double cursor_y);
         [[nodiscard]] bool swap_window_in_direction(Direction direction);
         [[nodiscard]] Window* window_in_direction(Direction direction) const;
-        [[nodiscard]] wlr_box next_tile_box() const noexcept;
+        [[nodiscard]] wlr_box next_tile_box() const;
         [[nodiscard]] bool is_solitary() const noexcept;
         [[nodiscard]] size_t tiled_count() const noexcept;
 
@@ -64,7 +64,7 @@ namespace frost {
         [[nodiscard]] bool can_tiled_resize() const noexcept;
         [[nodiscard]] std::unique_ptr<layout::ResizeSession> begin_tiled_resize(Window* window, double cursor_x,
                                                                                 double cursor_y);
-        [[nodiscard]] layout::Context layout_context() const noexcept;
+        [[nodiscard]] layout::Context layout_context() const;
 
     private:
         void swap_windows(Window* a, Window* b);
