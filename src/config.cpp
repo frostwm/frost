@@ -403,24 +403,35 @@ namespace frost {
             }
         }
 
-        void parse_bool(const kdl::Node& node, bool& out) {
+        std::optional<bool> parse_bool(const kdl::Node& node) {
             std::string_view name = node_name(node);
             const auto& args = node.args();
             if (args.empty()) {
-                out = true;
-                return;
+                return true;
             }
             if (args[0].type() == kdl::Type::Bool) {
-                out = args[0].as<bool>();
-                return;
+                return args[0].as<bool>();
             }
             log_error("{} requires a boolean or no argument", name);
+            return std::nullopt;
+        }
+
+        void parse_bool(const kdl::Node& node, bool& out) {
+            if (auto val = parse_bool(node)) {
+                out = *val;
+            }
+        }
+
+        void parse_bool(const kdl::Node& node, std::optional<bool>& out) {
+            if (auto val = parse_bool(node)) {
+                out = val;
+            }
         }
 
         void parse_off(const kdl::Node& node, bool& enabled) {
-            bool off = !enabled;
-            parse_bool(node, off);
-            enabled = !off;
+            if (auto off = parse_bool(node)) {
+                enabled = !*off;
+            }
         }
 
         void parse_keyboard(KeyboardConfig& keyboard, const kdl::Node& keyboard_node) {
@@ -486,6 +497,10 @@ namespace frost {
                     parse_bool(child, touchpad.tap_to_click);
                 } else if (iequals(name, "natural-scroll")) {
                     parse_bool(child, touchpad.natural_scroll);
+                } else if (iequals(name, "disable-while-typing")) {
+                    parse_bool(child, touchpad.disable_while_typing);
+                } else if (iequals(name, "disable-while-trackpointing")) {
+                    parse_bool(child, touchpad.disable_while_trackpointing);
                 } else if (iequals(name, "accel-speed")) {
                     parse_accel_speed(child, touchpad.accel_speed);
                 } else if (iequals(name, "accel-profile")) {

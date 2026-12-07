@@ -39,6 +39,8 @@ namespace frost {
         bool enabled = true;
         bool tap_to_click = false;
         bool natural_scroll = false;
+        std::optional<bool> disable_while_typing;
+        std::optional<bool> disable_while_trackpointing;
         std::optional<double> accel_speed;
         std::optional<libinput_config_accel_profile> accel_profile;
     };

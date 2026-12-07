@@ -33,6 +33,8 @@ input {
         // off
         tap-to-click
         natural-scroll
+        // disable-while-typing
+        // disable-while-trackpointing
         // accel-speed 0.0
         // accel-profile "adaptive"
     }

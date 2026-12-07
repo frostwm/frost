@@ -38,6 +38,22 @@ namespace frost::input {
         if (is_touchpad) {
             const auto tap = touchpad_config.tap_to_click ? LIBINPUT_CONFIG_TAP_ENABLED : LIBINPUT_CONFIG_TAP_DISABLED;
             libinput_device_config_tap_set_enabled(handle, tap);
+
+            if (libinput_device_config_dwt_is_available(handle)) {
+                const auto dwt = touchpad_config.disable_while_typing.has_value()
+                                     ? (*touchpad_config.disable_while_typing ? LIBINPUT_CONFIG_DWT_ENABLED
+                                                                              : LIBINPUT_CONFIG_DWT_DISABLED)
+                                     : libinput_device_config_dwt_get_default_enabled(handle);
+                libinput_device_config_dwt_set_enabled(handle, dwt);
+            }
+
+            if (libinput_device_config_dwtp_is_available(handle)) {
+                const auto dwtp = touchpad_config.disable_while_trackpointing.has_value()
+                                      ? (*touchpad_config.disable_while_trackpointing ? LIBINPUT_CONFIG_DWTP_ENABLED
+                                                                                      : LIBINPUT_CONFIG_DWTP_DISABLED)
+                                      : libinput_device_config_dwtp_get_default_enabled(handle);
+                libinput_device_config_dwtp_set_enabled(handle, dwtp);
+            }
         }
 
         if (libinput_device_config_scroll_has_natural_scroll(handle)) {
