@@ -8,6 +8,7 @@
 #include "frost/popup.hpp"
 #include "frost/render/renderer.hpp"
 #include "frost/ui/dialog.hpp"
+#include "frost/ui/notification.hpp"
 #include "frost/util.hpp"
 #include "frost/window.hpp"
 #include "frost/window/xdg.hpp"
@@ -80,6 +81,7 @@ namespace frost {
 
     Compositor::~Compositor() {
         m_exit_dialog.reset();
+        m_config_notification.reset();
         cancel_animations();
         if (m_input) {
             m_input->cursor().clear_grab();
@@ -292,6 +294,7 @@ namespace frost {
         m_listeners.listen(&xdg_activation->events.request_activate, this, &Compositor::on_request_activate);
 
         m_lock = std::make_unique<Lock>(*this);
+        m_config_notification = std::make_unique<ui::ConfigNotification>(*this);
         m_exit_dialog = std::make_unique<ui::ExitDialog>(*this);
 
         auto* xdg_decoration_mgr = wlr_xdg_decoration_manager_v1_create(m_display);
@@ -331,9 +334,18 @@ namespace frost {
                 cancel_animations();
                 restack_windows();
             }
+            if (m_config->has_errors()) {
+                hide_config_error(true);
+            } else {
+                hide_config_error();
+            }
             m_input->apply_config();
             m_output_manager->apply_configs();
+            if (m_config->has_errors()) {
+                show_config_error();
+            }
         });
+        m_config->set_on_error([this] { show_config_error(); });
 
         const char* socket = wl_display_add_socket_auto(m_display);
         if (!socket) {
@@ -342,6 +354,10 @@ namespace frost {
 
         if (!wlr_backend_start(m_backend)) {
             return false;
+        }
+
+        if (m_config->has_errors()) {
+            show_config_error();
         }
 
         setenv("WAYLAND_DISPLAY", socket, 1);
@@ -694,6 +710,9 @@ namespace frost {
         if (m_exit_dialog) {
             m_exit_dialog->snap();
         }
+        if (m_config_notification) {
+            m_config_notification->snap();
+        }
     }
 
     bool Compositor::is_exit_dialog_open() const noexcept {
@@ -758,6 +777,33 @@ namespace frost {
 
     bool Compositor::step_exit_dialog(TimePoint now) noexcept {
         return m_exit_dialog && m_exit_dialog->step(now);
+    }
+
+    bool Compositor::is_config_notification_visible() const noexcept {
+        return m_config_notification && m_config_notification->is_visible();
+    }
+
+    void Compositor::show_config_error() {
+        if (is_session_locked() || !m_config_notification || !m_config) {
+            return;
+        }
+        m_config_notification->show(m_config->errors());
+    }
+
+    void Compositor::hide_config_error(bool immediate) {
+        if (m_config_notification) {
+            m_config_notification->hide(immediate);
+        }
+    }
+
+    void Compositor::sync_config_notification() {
+        if (m_config_notification) {
+            m_config_notification->sync();
+        }
+    }
+
+    bool Compositor::step_config_notification(TimePoint now) noexcept {
+        return m_config_notification && m_config_notification->step(now);
     }
 
     void Compositor::on_animation_finished() {
@@ -958,7 +1004,7 @@ namespace frost {
     }
 
     bool Compositor::allows_tearing(const Output* output) const noexcept {
-        if (!output || is_locked() || is_exit_dialog_visible()) {
+        if (!output || is_locked() || is_exit_dialog_visible() || is_config_notification_visible()) {
             return false;
         }
 

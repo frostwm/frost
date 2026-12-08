@@ -145,8 +145,10 @@ namespace frost::ui {
         }
 
         const double s = static_cast<double>(sanitize_scale(scale));
-        const int padding =
+        const int pad_y =
             std::max(0, static_cast<int>(std::lround(static_cast<double>(std::max(0, style.padding)) * s)));
+        const int raw_pad_x = style.padding_x > 0 ? style.padding_x : style.padding;
+        const int pad_x = std::max(0, static_cast<int>(std::lround(static_cast<double>(std::max(0, raw_pad_x)) * s)));
         const char* font_name = (style.font && *style.font != '\0') ? style.font : "sans 14px";
 
         UniquePangoFontDesc font(pango_font_description_from_string(font_name));
@@ -187,16 +189,15 @@ namespace frost::ui {
             return {};
         }
 
-        int text_w = 0;
-        int text_h = 0;
-        pango_layout_get_pixel_size(probe_layout.get(), &text_w, &text_h);
-        if (text_w <= 0 || text_h <= 0) {
+        PangoRectangle logical{};
+        pango_layout_get_pixel_extents(probe_layout.get(), nullptr, &logical);
+        if (logical.width <= 0 || logical.height <= 0) {
             log_error("text box pango layout produced empty bounds");
             return {};
         }
 
-        const int width = text_w + (padding * 2);
-        const int height = text_h + (padding * 2);
+        const int width = logical.width + (pad_x * 2);
+        const int height = logical.height + (pad_y * 2);
 
         UniqueCairoSurface surface(cairo_image_surface_create(CAIRO_FORMAT_ARGB32, width, height));
         if (!surface || cairo_surface_status(surface.get()) != CAIRO_STATUS_SUCCESS) {
@@ -212,7 +213,7 @@ namespace frost::ui {
         cairo_set_source_rgb(cr.get(), style.bg_color[0], style.bg_color[1], style.bg_color[2]);
         cairo_paint(cr.get());
 
-        cairo_move_to(cr.get(), padding, padding);
+        cairo_move_to(cr.get(), pad_x - logical.x, pad_y - logical.y);
         const UniquePangoLayout layout = setup_layout(cr.get());
         if (!layout) {
             log_error("failed to create pango layout for text box");

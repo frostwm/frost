@@ -36,6 +36,7 @@ add_library(frost_lib STATIC
         src/bell.cpp
         src/ui/render.cpp
         src/ui/dialog.cpp
+        src/ui/notification.cpp
         src/render/egl.cpp
         src/render/formats.cpp
         src/render/color.cpp

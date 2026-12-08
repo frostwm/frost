@@ -138,6 +138,9 @@ namespace frost {
         if (m_compositor.step_exit_dialog(now)) {
             wlr_output_schedule_frame(m_wlr_output);
         }
+        if (m_compositor.step_config_notification(now)) {
+            wlr_output_schedule_frame(m_wlr_output);
+        }
 
         if (m_scene_output->needs_frame()) {
             wlr_output_state state;

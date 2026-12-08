@@ -12,6 +12,7 @@ namespace frost::ui {
         std::string_view markup;
         const char* font = "sans 14px";
         int padding = 16;
+        int padding_x = 0;
         int border_width = 8;
         std::array<double, 3> bg_color{0.1, 0.1, 0.1};
         std::array<double, 3> fg_color{1.0, 1.0, 1.0};

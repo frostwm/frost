@@ -36,10 +36,12 @@ namespace frost {
         if (m_persistent) {
             log_info("session lock client attached to existing locked session");
             m_compositor.hide_exit_dialog(true);
+            m_compositor.hide_config_error(true);
         } else {
             m_compositor.scene().set_session_lock_active(true);
             m_compositor.scene().update_lock_background(m_compositor.outputs());
             m_compositor.cancel_exit_dialog();
+            m_compositor.hide_config_error(true);
             m_compositor.cancel_animations();
             m_compositor.input().cursor().cancel_grab();
             m_compositor.input().cursor().clear_button_grab();

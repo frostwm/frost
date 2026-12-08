@@ -22,6 +22,7 @@ namespace frost {
     }
 
     namespace ui {
+        class ConfigNotification;
         class ExitDialog;
     }
 
@@ -94,6 +95,11 @@ namespace frost {
         void handle_exit_dialog_key(uint32_t modifiers, std::span<const xkb_keysym_t> syms);
         bool sync_exit_dialog();
         bool step_exit_dialog(TimePoint now) noexcept;
+        [[nodiscard]] bool is_config_notification_visible() const noexcept;
+        void show_config_error();
+        void hide_config_error(bool immediate = false);
+        void sync_config_notification();
+        bool step_config_notification(TimePoint now) noexcept;
         [[nodiscard]] Output* output_from_lock_surface(wlr_surface* surface) const noexcept {
             return m_lock ? m_lock->output_from_surface(surface) : nullptr;
         }
@@ -193,6 +199,7 @@ namespace frost {
         std::unique_ptr<Scene> m_scene;
         std::unique_ptr<Input> m_input;
         std::unique_ptr<Lock> m_lock;
+        std::unique_ptr<ui::ConfigNotification> m_config_notification;
         std::unique_ptr<ui::ExitDialog> m_exit_dialog;
         std::unique_ptr<Bell> m_bell;
         std::unique_ptr<ipc::Server> m_ipc;

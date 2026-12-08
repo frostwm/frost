@@ -1,3 +1,5 @@
+#include "frost/config.hpp"
+#include "frost/ui/notification.hpp"
 #include "frost/ui/render.hpp"
 
 #include <drm_fourcc.h>
@@ -7,7 +9,10 @@
 #include <cstddef>
 #include <cstdint>
 #include <limits>
+#include <optional>
+#include <string>
 #include <utility>
+#include <vector>
 
 namespace frost::ui {
 
@@ -137,6 +142,77 @@ namespace frost::ui {
             cache.clear();
             const Buffer* after_clear = cache.get(1.5f, style);
             ASSERT_NE(after_clear, nullptr);
+        }
+
+        TEST(UiRenderTest, AppliesAsymmetricHorizontalPadding) {
+            const Buffer symmetric = render_text_box({.markup = "Config", .padding = 10}, 1.0f);
+            const Buffer wider = render_text_box({.markup = "Config", .padding = 10, .padding_x = 24}, 1.0f);
+            ASSERT_TRUE(static_cast<bool>(symmetric));
+            ASSERT_TRUE(static_cast<bool>(wider));
+            EXPECT_EQ(wider.logical_height(), symmetric.logical_height());
+            EXPECT_EQ(wider.logical_width(), symmetric.logical_width() + 28);
+        }
+
+        TEST(UiNotificationTest, FormatsEscapesAndTruncatesConfigErrorMarkup) {
+            const std::vector<ConfigError> empty_errors;
+            const std::string fallback = format_config_error_markup(empty_errors);
+            EXPECT_EQ(fallback, "Failed to parse the config file.");
+            EXPECT_EQ(fallback.find('\n'), std::string::npos);
+            EXPECT_TRUE(static_cast<bool>(render_text_box({.markup = fallback}, 1.0f)));
+
+            const std::vector<ConfigError> single_error{
+                {.loc = std::nullopt, .message = "  bad <tag> & >value< 'tok'\n\t\x01line2\x7f\xFF  "},
+            };
+            const std::string single_markup = format_config_error_markup(single_error);
+            EXPECT_EQ(single_markup,
+                      "<span foreground='#888888'>config —</span> bad &lt;tag&gt; &amp; &gt;value&lt; <span "
+                      "face='mono' foreground='#ffffff' bgcolor='#2C2C2C'> tok </span> line2 ?");
+            EXPECT_EQ(single_markup.find('\n'), std::string::npos);
+            EXPECT_TRUE(static_cast<bool>(render_text_box({.markup = single_markup}, 1.0f)));
+
+            const std::vector<ConfigError> located_error{
+                {.loc = kdl::SourceLoc{.line = 82, .column = 5}, .message = "slowdown requires a number argument"},
+            };
+            const std::string located_markup = format_config_error_markup(located_error);
+            EXPECT_EQ(located_markup,
+                      "<span foreground='#888888'>config [82:5] —</span> slowdown requires a number argument");
+            EXPECT_TRUE(static_cast<bool>(render_text_box({.markup = located_markup}, 1.0f)));
+
+            const std::vector<ConfigError> apostrophe_error{
+                {.loc = std::nullopt, .message = "can't parse 'foo'"},
+            };
+            const std::string apostrophe_markup = format_config_error_markup(apostrophe_error);
+            EXPECT_EQ(apostrophe_markup, "<span foreground='#888888'>config —</span> can't parse <span face='mono' "
+                                         "foreground='#ffffff' bgcolor='#2C2C2C'> foo </span>");
+
+            const std::vector<ConfigError> blank_error{{.loc = std::nullopt, .message = " \t\r\n "}};
+            EXPECT_EQ(format_config_error_markup(blank_error),
+                      "<span foreground='#888888'>config —</span> unknown error");
+
+            const std::string exact_line = std::string(120, 'x') + "   ";
+            EXPECT_EQ(
+                format_config_error_markup(std::vector<ConfigError>{{.loc = std::nullopt, .message = exact_line}}),
+                "<span foreground='#888888'>config —</span> " + std::string(120, 'x'));
+
+            const std::string huge_line(10000, 'z');
+            EXPECT_EQ(format_config_error_markup(std::vector<ConfigError>{{.loc = std::nullopt, .message = huge_line}}),
+                      "<span foreground='#888888'>config —</span> " + std::string(120, 'z') + "...");
+
+            std::string long_utf8(118, 'a');
+            long_utf8.append("ééé");
+            const std::vector<ConfigError> many_errors{
+                {.loc = kdl::SourceLoc{.line = 12, .column = 3}, .message = long_utf8},
+                {.loc = std::nullopt, .message = "err 2"},
+                {.loc = std::nullopt, .message = "err 3"},
+            };
+            const std::string many_markup = format_config_error_markup(many_errors);
+            EXPECT_EQ(many_markup.find('\n'), std::string::npos);
+            EXPECT_NE(many_markup.find("config [12:3] —"), std::string::npos);
+            EXPECT_NE(many_markup.find("..."), std::string::npos);
+            EXPECT_EQ(many_markup.find("err 2"), std::string::npos);
+            EXPECT_NE(many_markup.find("(+2 more)"), std::string::npos);
+            EXPECT_TRUE(
+                static_cast<bool>(render_text_box({.markup = many_markup, .padding = 10, .padding_x = 14}, 1.0f)));
         }
 
     }
