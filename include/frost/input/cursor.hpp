@@ -56,8 +56,6 @@ namespace frost::input {
             wlr_cursor_set_surface(m_wlr_cursor, surface, hotspot_x, hotspot_y);
         }
         void warp(double lx, double ly) noexcept { wlr_cursor_warp(m_wlr_cursor, nullptr, lx, ly); }
-        [[nodiscard]] bool is_inside_constraint(wlr_pointer_constraint_v1* constraint) const noexcept;
-        [[nodiscard]] bool confine_to_constraint(wlr_pointer_constraint_v1* constraint) noexcept;
 
         void update_focus();
         void cancel_grab(const Window* window = nullptr);
@@ -97,7 +95,6 @@ namespace frost::input {
         void end_grab(bool commit = true);
         void toggle_grab_floating();
         [[nodiscard]] bool resolve_button_grab(int* ox = nullptr, int* oy = nullptr) const noexcept;
-        bool apply_constraint(double& dx, double& dy) const;
         void process_motion(uint32_t time_msec);
 
         Input& m_input;

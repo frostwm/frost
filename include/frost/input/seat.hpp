@@ -35,7 +35,6 @@ namespace frost::input {
             return m_wlr_seat ? wlr_seat_get_keyboard(m_wlr_seat) : nullptr;
         }
         [[nodiscard]] wlr_seat* raw() const noexcept { return m_wlr_seat; }
-        [[nodiscard]] wlr_pointer_constraint_v1* active_constraint() const noexcept { return m_active_constraint; }
         [[nodiscard]] bool is_drag_active() const noexcept { return m_wlr_seat && m_wlr_seat->drag != nullptr; }
 
         void set_capabilities(uint32_t capabilities) noexcept { wlr_seat_set_capabilities(m_wlr_seat, capabilities); }
@@ -82,22 +81,12 @@ namespace frost::input {
         void on_start_drag(wlr_drag* drag);
         void on_destroy_drag();
         void on_new_idle_inhibitor(wlr_idle_inhibitor_v1* inhibitor);
-        void update_pointer_constraint();
-        void try_activate_constraint() noexcept;
-        void deactivate_constraint() noexcept;
-        void clear_pointer_constraint() noexcept;
-        void on_constraint_set_region() noexcept;
-        void on_destroy_constraint();
 
         Input& m_input;
         wlr_seat* m_wlr_seat = nullptr;
         wlr_idle_notifier_v1* m_idle_notifier = nullptr;
-        wlr_pointer_constraints_v1* m_pointer_constraints = nullptr;
-        wlr_pointer_constraint_v1* m_candidate_constraint = nullptr;
-        wlr_pointer_constraint_v1* m_active_constraint = nullptr;
         std::vector<std::unique_ptr<IdleInhibitor>> m_idle_inhibitors;
         ListenerGroup m_listeners;
-        ListenerGroup m_constraint_listeners;
         ListenerGroup m_drag_listeners;
     };
 

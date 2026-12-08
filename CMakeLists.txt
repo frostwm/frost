@@ -52,6 +52,7 @@ add_library(frost_lib STATIC
         src/output/manager.cpp
         src/lock.cpp
         src/input/input.cpp
+        src/input/constraints.cpp
         src/input/seat.cpp
         src/input/cursor.cpp
         src/input/keyboard.cpp

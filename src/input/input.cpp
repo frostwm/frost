@@ -9,7 +9,8 @@ namespace frost {
 
     Input::Input(Compositor& compositor)
         : m_compositor(compositor), m_seat(std::make_unique<input::Seat>(*this, compositor.display())),
-          m_cursor(std::make_unique<input::Cursor>(*this)) {
+          m_cursor(std::make_unique<input::Cursor>(*this)),
+          m_constraints(std::make_unique<input::PointerConstraints>(*this, compositor.display())) {
         m_listeners.listen(&m_compositor.backend()->events.new_input, this, &Input::on_new_input);
 
         auto* virtual_keyboard_mgr = wlr_virtual_keyboard_manager_v1_create(compositor.display());
