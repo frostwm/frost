@@ -191,11 +191,7 @@ namespace frost::input {
             };
 
             const std::span<const xkb_keysym_t> sym_span(syms, static_cast<size_t>(std::max(0, nsyms)));
-            if (m_input.compositor().is_exit_dialog_open()) {
-                m_input.compositor().handle_exit_dialog_key(modifiers, sym_span);
-                handled = true;
-            } else if (m_input.compositor().is_picking_window() && std::ranges::contains(sym_span, XKB_KEY_Escape)) {
-                m_input.compositor().cancel_window_pick();
+            if (m_input.compositor().handle_modal_key(modifiers, sym_span)) {
                 handled = true;
             } else {
                 handled = try_syms(syms, nsyms);

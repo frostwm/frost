@@ -645,7 +645,7 @@ namespace frost {
     }
 
     bool Compositor::begin_workspace_swipe() {
-        if (m_swipe_output || !m_config->gestures().workspace_swipe || is_locked()) {
+        if (m_swipe_output || !m_config->gestures().workspace_swipe || is_locked() || has_pointer_modal()) {
             return false;
         }
 
@@ -730,14 +730,7 @@ namespace frost {
         if (!m_exit_dialog || !m_exit_dialog->show()) {
             return false;
         }
-        cancel_window_pick();
-        cancel_workspace_swipe();
-        if (m_input) {
-            m_input->cursor().cancel_grab();
-            m_input->cursor().clear_button_grab();
-            m_input->seat().cancel_drag();
-        }
-        dismiss_popups();
+        cancel_interactions({.exit_dialog = false});
         refocus();
         return true;
     }
@@ -749,9 +742,23 @@ namespace frost {
         }
     }
 
-    void Compositor::cancel_exit_dialog() {
-        if (m_exit_dialog) {
-            m_exit_dialog->hide(true);
+    void Compositor::cancel_interactions(const CancelInteractions& options) {
+        if (options.window_pick) {
+            cancel_window_pick();
+        }
+        if (options.animations) {
+            cancel_animations();
+        } else {
+            cancel_workspace_swipe();
+        }
+        if (m_input) {
+            m_input->cursor().cancel_grab();
+            m_input->cursor().clear_button_grab();
+            m_input->seat().cancel_drag();
+        }
+        dismiss_popups(nullptr, options.except_popup_root);
+        if (options.exit_dialog) {
+            hide_exit_dialog(true);
         }
     }
 
@@ -759,15 +766,10 @@ namespace frost {
         if (!m_input || is_session_locked() || m_window_picker || !callback) {
             return false;
         }
-        hide_exit_dialog(true);
-        cancel_workspace_swipe();
-        m_input->cursor().cancel_grab();
-        m_input->cursor().clear_button_grab();
-        m_input->seat().cancel_drag();
-        dismiss_popups();
+        cancel_interactions({.window_pick = false});
         m_window_picker = std::move(callback);
         m_input->seat().clear_pointer_focus();
-        m_input->cursor().set_xcursor("crosshair");
+        m_input->cursor().restore_default_cursor();
         return true;
     }
 
@@ -777,27 +779,65 @@ namespace frost {
         }
         auto callback = std::exchange(m_window_picker, nullptr);
         if (m_input) {
-            m_input->cursor().set_xcursor("default");
+            m_input->cursor().restore_default_cursor();
             m_input->cursor().update_focus();
         }
         callback(window);
     }
 
-    void Compositor::handle_exit_dialog_key(uint32_t modifiers, std::span<const xkb_keysym_t> syms) {
-        for (const xkb_keysym_t sym : syms) {
-            if (try_switch_vt(sym)) {
-                return;
+    bool Compositor::handle_modal_key(uint32_t modifiers, std::span<const xkb_keysym_t> syms) {
+        if (is_exit_dialog_open()) {
+            for (const xkb_keysym_t sym : syms) {
+                if (try_switch_vt(sym)) {
+                    return true;
+                }
             }
+
+            if ((modifiers & key_modifier_mask) == 0 &&
+                (std::ranges::contains(syms, XKB_KEY_Return) || std::ranges::contains(syms, XKB_KEY_KP_Enter))) {
+                log_info("quitting after confirming exit dialog");
+                quit();
+                return true;
+            }
+
+            hide_exit_dialog();
+            return true;
         }
 
-        if ((modifiers & key_modifier_mask) == 0 &&
-            (std::ranges::contains(syms, XKB_KEY_Return) || std::ranges::contains(syms, XKB_KEY_KP_Enter))) {
-            log_info("quitting after confirming exit dialog");
-            quit();
+        if (is_picking_window() && std::ranges::contains(syms, XKB_KEY_Escape)) {
+            cancel_window_pick();
+            return true;
+        }
+
+        return false;
+    }
+
+    void Compositor::handle_modal_button(uint32_t button, double lx, double ly) {
+        if (is_picking_window()) {
+            const Window* picked = nullptr;
+            if (button == input::btn_left) {
+                double sx = 0.0;
+                double sy = 0.0;
+                Window* win = m_scene->window_at(lx, ly, nullptr, &sx, &sy);
+                if (win && win->is_mapped()) {
+                    picked = win;
+                }
+            }
+            finish_window_pick(picked);
             return;
         }
 
-        hide_exit_dialog();
+        if (is_exit_dialog_open()) {
+            hide_exit_dialog();
+        }
+    }
+
+    bool Compositor::handle_modal_axis_or_gesture() {
+        if (is_exit_dialog_open()) {
+            hide_exit_dialog();
+            return true;
+        }
+        return is_picking_window();
     }
 
     bool Compositor::sync_exit_dialog() {
@@ -1062,7 +1102,7 @@ namespace frost {
             }
             focus_surface(nullptr);
             m_input->seat().clear_pointer_focus();
-            m_input->cursor().set_xcursor("default");
+            m_input->cursor().restore_default_cursor();
             return;
         }
 
@@ -1261,11 +1301,14 @@ namespace frost {
             return;
         }
         set_focused_output(&layer->output());
-        m_input->cursor().cancel_grab();
         if (layer->is_exclusive()) {
-            cancel_animations();
-            m_input->seat().cancel_drag();
-            dismiss_popups(nullptr, layer->scene_tree());
+            cancel_interactions({
+                .animations = true,
+                .window_pick = false,
+                .except_popup_root = layer->scene_tree(),
+            });
+        } else {
+            m_input->cursor().cancel_grab();
         }
         if (layer->scene_tree()) {
             layer->scene_tree()->raise_to_top();

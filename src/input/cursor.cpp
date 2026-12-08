@@ -47,9 +47,8 @@ namespace frost::input {
         m_listeners.listen(&m_wlr_cursor->events.pinch_begin, [this](void* d) {
             auto* ev = static_cast<wlr_pointer_pinch_begin_event*>(d);
             m_input.seat().notify_activity();
-            if (m_input.compositor().is_exit_dialog_open()) {
+            if (m_input.compositor().handle_modal_axis_or_gesture()) {
                 m_suppress_pinch = true;
-                m_input.compositor().hide_exit_dialog();
                 return;
             }
             m_suppress_pinch = false;
@@ -115,11 +114,15 @@ namespace frost::input {
         if (m_current_shape) {
             set_xcursor(m_current_shape);
         } else if (!m_input.seat().focused_pointer_surface()) {
-            set_xcursor("default");
+            restore_default_cursor();
         }
         if (auto* xwayland = m_input.compositor().xwayland()) {
             set_xwayland_cursor(xwayland);
         }
+    }
+
+    void Cursor::restore_default_cursor() noexcept {
+        set_xcursor(m_grab ? m_grab->cursor_name() : m_input.compositor().modal_cursor_shape());
     }
 
     void Cursor::set_xwayland_cursor(wlr_xwayland* xwayland) {
@@ -150,11 +153,10 @@ namespace frost::input {
     void Cursor::forget_device(const wlr_input_device* device) {
         m_last_abs_pos.erase(device);
         if (device && m_swipe_device == device) {
-            if (m_swiping_workspace) {
+            if (m_swipe_state == SwipeState::Workspace) {
                 m_input.compositor().cancel_workspace_swipe();
             }
-            m_swiping_workspace = false;
-            m_suppress_swipe = false;
+            m_swipe_state = SwipeState::Idle;
             m_swipe_device = nullptr;
         }
     }
@@ -168,7 +170,7 @@ namespace frost::input {
             return false;
         }
         const Compositor& comp = m_input.compositor();
-        if (comp.is_exit_dialog_open()) {
+        if (comp.has_pointer_modal()) {
             return false;
         }
         wlr_surface* root = root_popup_parent(surface);
@@ -257,7 +259,7 @@ namespace frost::input {
         }
 
         m_input.seat().clear_pointer_focus();
-        set_xcursor(m_grab->cursor_name());
+        restore_default_cursor();
         m_grab->start();
     }
 
@@ -267,7 +269,7 @@ namespace frost::input {
         }
         auto grab = std::move(m_grab);
         grab->end(commit);
-        set_xcursor("default");
+        restore_default_cursor();
         update_focus();
     }
 
@@ -389,38 +391,13 @@ namespace frost::input {
             return;
         }
 
-        if (m_input.compositor().is_picking_window()) {
+        if (m_input.compositor().has_pointer_modal()) {
             if (event->state == WL_POINTER_BUTTON_STATE_PRESSED) {
                 m_input.seat().notify_activity();
                 if (!std::ranges::contains(m_consumed_buttons, event->button)) {
                     m_consumed_buttons.push_back(event->button);
                 }
-                const Window* picked = nullptr;
-                if (event->button == btn_left) {
-                    double sx = 0.0;
-                    double sy = 0.0;
-                    Window* win =
-                        m_input.compositor().scene().window_at(m_wlr_cursor->x, m_wlr_cursor->y, nullptr, &sx, &sy);
-                    if (win && win->is_mapped()) {
-                        picked = win;
-                    }
-                }
-                m_input.compositor().finish_window_pick(picked);
-            } else if (m_input.seat().pointer_button_count() > 0) {
-                m_input.seat().notify_button(event->time_msec, event->button, event->state);
-            } else {
-                m_input.seat().notify_activity();
-            }
-            return;
-        }
-
-        if (m_input.compositor().is_exit_dialog_open()) {
-            if (event->state == WL_POINTER_BUTTON_STATE_PRESSED) {
-                m_input.seat().notify_activity();
-                if (!std::ranges::contains(m_consumed_buttons, event->button)) {
-                    m_consumed_buttons.push_back(event->button);
-                }
-                m_input.compositor().hide_exit_dialog();
+                m_input.compositor().handle_modal_button(event->button, m_wlr_cursor->x, m_wlr_cursor->y);
             } else if (m_input.seat().pointer_button_count() > 0) {
                 m_input.seat().notify_button(event->time_msec, event->button, event->state);
             } else {
@@ -543,13 +520,8 @@ namespace frost::input {
     }
 
     void Cursor::on_axis(wlr_pointer_axis_event* event) {
-        if (m_input.compositor().is_picking_window()) {
+        if (m_input.compositor().handle_modal_axis_or_gesture()) {
             m_input.seat().notify_activity();
-            return;
-        }
-        if (m_input.compositor().is_exit_dialog_open()) {
-            m_input.seat().notify_activity();
-            m_input.compositor().hide_exit_dialog();
             return;
         }
         m_input.seat().notify_axis(event->time_msec, event->orientation, event->delta, event->delta_discrete,
@@ -562,21 +534,20 @@ namespace frost::input {
 
     void Cursor::on_swipe_begin(wlr_pointer_swipe_begin_event* event) {
         m_input.seat().notify_activity();
-        if (m_swiping_workspace && !m_input.compositor().is_workspace_swiping()) {
-            m_swiping_workspace = false;
+        if (m_swipe_state == SwipeState::Workspace && !m_input.compositor().is_workspace_swiping()) {
+            m_swipe_state = SwipeState::Idle;
             m_swipe_device = nullptr;
         }
-        if (m_input.compositor().is_exit_dialog_open()) {
-            m_suppress_swipe = true;
+        if (m_input.compositor().handle_modal_axis_or_gesture()) {
+            m_swipe_state = SwipeState::Suppressed;
             m_swipe_device = event->pointer ? &event->pointer->base : nullptr;
-            m_input.compositor().hide_exit_dialog();
             return;
         }
-        if (m_suppress_swipe) {
-            m_suppress_swipe = false;
+        if (m_swipe_state == SwipeState::Suppressed) {
+            m_swipe_state = SwipeState::Idle;
             m_swipe_device = nullptr;
         }
-        if (m_swiping_workspace) {
+        if (m_swipe_state == SwipeState::Workspace) {
             return;
         }
         if (m_button_grab && !resolve_button_grab()) {
@@ -584,7 +555,7 @@ namespace frost::input {
         }
         if (event->fingers == 3 && !m_grab && !m_button_grab && !m_input.seat().is_drag_active() &&
             m_input.compositor().begin_workspace_swipe()) {
-            m_swiping_workspace = true;
+            m_swipe_state = SwipeState::Workspace;
             m_swipe_device = event->pointer ? &event->pointer->base : nullptr;
             m_input.seat().clear_pointer_focus();
             return;
@@ -595,10 +566,10 @@ namespace frost::input {
 
     void Cursor::on_swipe_update(wlr_pointer_swipe_update_event* event) {
         m_input.seat().notify_activity();
-        if (m_suppress_swipe) {
+        if (m_swipe_state == SwipeState::Suppressed) {
             return;
         }
-        if (m_swiping_workspace) {
+        if (m_swipe_state == SwipeState::Workspace) {
             m_input.compositor().update_workspace_swipe(event->dx);
             return;
         }
@@ -608,13 +579,13 @@ namespace frost::input {
 
     void Cursor::on_swipe_end(wlr_pointer_swipe_end_event* event) {
         m_input.seat().notify_activity();
-        if (m_suppress_swipe) {
-            m_suppress_swipe = false;
+        if (m_swipe_state == SwipeState::Suppressed) {
+            m_swipe_state = SwipeState::Idle;
             m_swipe_device = nullptr;
             return;
         }
-        if (m_swiping_workspace) {
-            m_swiping_workspace = false;
+        if (m_swipe_state == SwipeState::Workspace) {
+            m_swipe_state = SwipeState::Idle;
             m_swipe_device = nullptr;
             m_input.compositor().end_workspace_swipe();
             return;
@@ -635,7 +606,7 @@ namespace frost::input {
             return;
         }
 
-        if (m_input.compositor().is_exit_dialog_open() || m_input.compositor().is_picking_window()) {
+        if (m_input.compositor().has_pointer_modal()) {
             m_input.seat().clear_pointer_focus();
             return;
         }

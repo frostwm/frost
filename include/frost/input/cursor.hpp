@@ -55,6 +55,7 @@ namespace frost::input {
             m_current_shape = nullptr;
             wlr_cursor_set_surface(m_wlr_cursor, surface, hotspot_x, hotspot_y);
         }
+        void restore_default_cursor() noexcept;
         void warp(double lx, double ly) noexcept { wlr_cursor_warp(m_wlr_cursor, nullptr, lx, ly); }
 
         void update_focus();
@@ -80,6 +81,8 @@ namespace frost::input {
             double unaccel_dx = 0.0;
             double unaccel_dy = 0.0;
         };
+
+        enum class SwipeState : uint8_t { Idle, Suppressed, Workspace };
 
         void on_motion(wlr_pointer_motion_event* event);
         void on_motion_absolute(wlr_pointer_motion_absolute_event* event);
@@ -107,8 +110,7 @@ namespace frost::input {
         bool m_button_grab = false;
         wlr_pointer_gestures_v1* m_pointer_gestures = nullptr;
         wlr_relative_pointer_manager_v1* m_relative_pointer_mgr = nullptr;
-        bool m_swiping_workspace = false;
-        bool m_suppress_swipe = false;
+        SwipeState m_swipe_state = SwipeState::Idle;
         bool m_suppress_pinch = false;
         const wlr_input_device* m_swipe_device = nullptr;
         std::vector<uint32_t> m_consumed_buttons;

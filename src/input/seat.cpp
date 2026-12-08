@@ -85,7 +85,7 @@ namespace frost::input {
     void Seat::on_pointer_focus_change(wlr_seat_pointer_focus_change_event* event) {
         m_input.cursor().clear_button_grab();
         if (event->new_surface == nullptr) {
-            m_input.cursor().set_xcursor(m_input.compositor().is_picking_window() ? "crosshair" : "default");
+            m_input.cursor().restore_default_cursor();
         }
         m_input.constraints().update();
     }
@@ -126,7 +126,7 @@ namespace frost::input {
 
     void Seat::on_destroy_drag() {
         m_drag_listeners.clear();
-        m_input.cursor().set_xcursor("default");
+        m_input.cursor().restore_default_cursor();
         m_input.compositor().refocus();
     }
 
@@ -141,7 +141,7 @@ namespace frost::input {
         if (m_wlr_seat->drag) {
             wlr_seat_keyboard_end_grab(m_wlr_seat);
         }
-        m_input.cursor().set_xcursor("default");
+        m_input.cursor().restore_default_cursor();
     }
 
     void Seat::update_drag_icons_position() noexcept {

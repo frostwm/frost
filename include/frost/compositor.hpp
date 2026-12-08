@@ -40,6 +40,13 @@ namespace frost {
         bool repeat = false;
     };
 
+    struct CancelInteractions {
+        bool animations = false;
+        bool window_pick = true;
+        bool exit_dialog = true;
+        scene::Tree* except_popup_root = nullptr;
+    };
+
     class Compositor {
     public:
         Compositor();
@@ -93,8 +100,6 @@ namespace frost {
         }
         bool show_exit_dialog();
         void hide_exit_dialog(bool immediate = false);
-        void cancel_exit_dialog();
-        void handle_exit_dialog_key(uint32_t modifiers, std::span<const xkb_keysym_t> syms);
         bool sync_exit_dialog();
         bool step_exit_dialog(TimePoint now) noexcept;
         [[nodiscard]] bool is_config_notification_visible() const noexcept;
@@ -106,6 +111,14 @@ namespace frost {
         bool start_window_pick(std::move_only_function<void(const Window*)> callback);
         void finish_window_pick(const Window* window);
         void cancel_window_pick() { finish_window_pick(nullptr); }
+        [[nodiscard]] bool has_pointer_modal() const noexcept { return is_picking_window() || is_exit_dialog_open(); }
+        [[nodiscard]] const char* modal_cursor_shape() const noexcept {
+            return is_picking_window() ? "crosshair" : "default";
+        }
+        [[nodiscard]] bool handle_modal_key(uint32_t modifiers, std::span<const xkb_keysym_t> syms);
+        void handle_modal_button(uint32_t button, double lx, double ly);
+        [[nodiscard]] bool handle_modal_axis_or_gesture();
+        void cancel_interactions(const CancelInteractions& options = {});
         [[nodiscard]] Output* output_from_lock_surface(wlr_surface* surface) const noexcept {
             return m_lock ? m_lock->output_from_surface(surface) : nullptr;
         }
