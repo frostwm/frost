@@ -486,6 +486,10 @@ namespace frost {
         }
     }
 
+    const LayoutConfig& Window::layout_config() const noexcept {
+        return m_compositor.config().layout(m_workspace ? m_workspace->id() : m_workspace_id);
+    }
+
     const std::array<float, 4>& Window::border_color(const BorderConfig& cfg) const noexcept {
         if (m_urgent || m_bell_timer) {
             return cfg.urgent_color;
@@ -494,7 +498,7 @@ namespace frost {
     }
 
     bool Window::is_smart_borderless() const noexcept {
-        return m_compositor.config().layout().gaps.smart &&
+        return layout_config().gaps.smart &&
                (m_maximized || (is_tiled() && (!m_workspace || m_workspace->is_solitary())));
     }
 
@@ -502,7 +506,7 @@ namespace frost {
         if (m_fullscreen || is_pending_center() || (is_pending_move() && !m_border.is_enabled())) {
             return false;
         }
-        const auto& border_cfg = m_compositor.config().layout().border;
+        const auto& border_cfg = layout_config().border;
         if (border_cfg.width <= 0 || border_color(border_cfg)[3] <= 0.0f) {
             return false;
         }
@@ -537,7 +541,7 @@ namespace frost {
         }
         const double scale = m_animation.is_opening() ? open_close_scale(m_animation.open_progress()) : 1.0;
         const auto [gx, gy] = geometry_offset();
-        const auto& border_cfg = m_compositor.config().layout().border;
+        const auto& border_cfg = layout_config().border;
         target->set_round_clip(scene::RoundClip{
             .box =
                 {
@@ -575,7 +579,7 @@ namespace frost {
 
         const double p = m_animation.open_progress();
         const double scale = open_close_scale(p);
-        const auto& border_cfg = m_compositor.config().layout().border;
+        const auto& border_cfg = layout_config().border;
         const auto& color = border_color(border_cfg);
         const float radius = static_cast<float>(corner_radius() * scale);
 
@@ -657,7 +661,7 @@ namespace frost {
 
         const wlr_box geo = visible_box();
         const auto lclip = layout_clip();
-        const int bw = has_visible_borders() ? m_compositor.config().layout().border.width : 0;
+        const int bw = has_visible_borders() ? layout_config().border.width : 0;
         int min_x = -bw;
         int min_y = -bw;
         int max_x = geo.width + bw;

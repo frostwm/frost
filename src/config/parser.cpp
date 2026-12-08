@@ -700,7 +700,8 @@ namespace frost::config {
                 {"monocle", Layout::Monocle},
             });
 
-            void parse_layout(LayoutConfig& layout, const kdl::Node& layout_node) const {
+            void parse_layout(LayoutConfig& layout, const kdl::Node& layout_node,
+                              std::optional<uint32_t> workspace_id = std::nullopt) const {
                 for (const auto& child : layout_node.children) {
                     const std::string_view name = child.name;
                     if (iequals(name, "mode")) {
@@ -709,10 +710,27 @@ namespace frost::config {
                         parse_gaps(layout.gaps, child);
                     } else if (iequals(name, "border")) {
                         parse_border(layout.border, child);
+                    } else if (workspace_id) {
+                        error(child.loc, "unknown setting '{}' in workspace {}", name, *workspace_id);
                     } else {
                         error(child.loc, "unknown layout setting '{}'", name);
                     }
                 }
+            }
+
+            void parse_workspace(std::vector<WorkspaceConfig>& workspaces, const LayoutConfig& default_layout,
+                                 const kdl::Node& workspace_node) const {
+                uint32_t id = 0;
+                if (!parse_int(workspace_node, id, 1)) {
+                    return;
+                }
+
+                auto it = std::ranges::find_if(workspaces, [id](const WorkspaceConfig& ws) { return ws.id == id; });
+                LayoutConfig& target =
+                    (it != workspaces.end())
+                        ? it->layout
+                        : workspaces.emplace_back(WorkspaceConfig{.id = id, .layout = default_layout}).layout;
+                parse_layout(target, workspace_node, id);
             }
 
             void parse_rounding(RoundingConfig& rounding, const kdl::Node& rounding_node) const {
@@ -806,6 +824,7 @@ namespace frost::config {
 
         ParseResult result;
         const SchemaParser parser{result.errors};
+        std::vector<const kdl::Node*> workspace_nodes;
         for (const auto& node : doc->nodes) {
             const std::string_view name = node.name;
             if (iequals(name, "autostart")) {
@@ -821,6 +840,8 @@ namespace frost::config {
                 parser.parse_cursor(result.data.cursor, node);
             } else if (iequals(name, "layout")) {
                 parser.parse_layout(result.data.layout, node);
+            } else if (iequals(name, "workspace")) {
+                workspace_nodes.push_back(&node);
             } else if (iequals(name, "decoration")) {
                 parser.parse_decoration(result.data.decoration, node);
             } else if (iequals(name, "animations")) {
@@ -832,6 +853,20 @@ namespace frost::config {
             } else {
                 parser.error(node.loc, "unknown section '{}'", name);
             }
+        }
+        if (!workspace_nodes.empty()) {
+            for (const kdl::Node* ws_node : workspace_nodes) {
+                parser.parse_workspace(result.data.workspaces, result.data.layout, *ws_node);
+            }
+            std::ranges::stable_sort(result.errors, [](const ConfigError& a, const ConfigError& b) {
+                if (a.loc.has_value() != b.loc.has_value()) {
+                    return a.loc.has_value();
+                }
+                if (!a.loc) {
+                    return false;
+                }
+                return (a.loc->line != b.loc->line) ? (a.loc->line < b.loc->line) : (a.loc->column < b.loc->column);
+            });
         }
         return result;
     }

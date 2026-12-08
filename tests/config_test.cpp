@@ -541,6 +541,80 @@ kept/-"no-space-arg" /- "skipped-arg" \ // continuation comment
             EXPECT_FALSE(bad_cfg->position.has_value());
         }
 
+        TEST_F(ConfigTest, ParsesPerWorkspaceLayoutOverridesAndInheritsDefaults) {
+            const auto path = write_config(R"(
+                workspace 2 {
+                    mode "monocle"
+                    gaps {
+                        inner 0
+                    }
+                }
+                layout {
+                    mode "master"
+                    gaps {
+                        inner 12
+                        outer 20
+                        smart
+                    }
+                    border {
+                        width 4
+                        active-color "#112233"
+                    }
+                }
+                workspace 2 {
+                    border {
+                        width 0
+                    }
+                }
+                workspace 3 {
+                    mode "dwindle"
+                    gaps {
+                        smart #false
+                    }
+                }
+            )");
+
+            const Config cfg(nullptr, path);
+            EXPECT_FALSE(cfg.has_errors());
+
+            EXPECT_EQ(cfg.layout().mode, Layout::Master);
+            EXPECT_EQ(cfg.layout(1).mode, Layout::Master);
+            EXPECT_EQ(cfg.layout(1).gaps.inner, 12);
+            EXPECT_EQ(cfg.layout(1).gaps.outer, 20);
+            EXPECT_TRUE(cfg.layout(1).gaps.smart);
+            EXPECT_EQ(cfg.layout(1).border.width, 4);
+
+            EXPECT_EQ(cfg.layout(2).mode, Layout::Monocle);
+            EXPECT_EQ(cfg.layout(2).gaps.inner, 0);
+            EXPECT_EQ(cfg.layout(2).gaps.outer, 20);
+            EXPECT_TRUE(cfg.layout(2).gaps.smart);
+            EXPECT_EQ(cfg.layout(2).border.width, 0);
+            EXPECT_NEAR(cfg.layout(2).border.active_color[0], 17.0f / 255.0f, 1e-4f);
+
+            EXPECT_EQ(cfg.layout(3).mode, Layout::Dwindle);
+            EXPECT_EQ(cfg.layout(3).gaps.inner, 12);
+            EXPECT_FALSE(cfg.layout(3).gaps.smart);
+            EXPECT_EQ(cfg.layout(3).border.width, 4);
+
+            const auto bad_path = write_config(R"(
+                workspace 0 {
+                    mode "monocle"
+                }
+                workspace 2 {
+                    unknown-opt 1
+                }
+                layout {
+                    unknown-layout 1
+                }
+            )");
+            const Config bad_cfg(nullptr, bad_path);
+            ASSERT_TRUE(bad_cfg.has_errors());
+            ASSERT_EQ(bad_cfg.errors().size(), 3U);
+            EXPECT_NE(bad_cfg.errors()[0].message.find(">= 1"), std::string::npos);
+            EXPECT_NE(bad_cfg.errors()[1].message.find("workspace 2"), std::string::npos);
+            EXPECT_NE(bad_cfg.errors()[2].message.find("unknown-layout"), std::string::npos);
+        }
+
         TEST_F(ConfigTest, ParsesKeybindsDuplicateOverridesAndCustomModKey) {
             const auto path = write_config(R"(
                 binds {

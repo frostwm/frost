@@ -280,6 +280,12 @@ namespace frost {
         return load_from_string(content, m_path.c_str());
     }
 
+    const LayoutConfig& Config::layout(uint32_t workspace_id) const noexcept {
+        auto it = std::ranges::find_if(m_data.workspaces,
+                                       [workspace_id](const WorkspaceConfig& ws) { return ws.id == workspace_id; });
+        return it != m_data.workspaces.end() ? it->layout : m_data.layout;
+    }
+
     const OutputConfig* Config::output_config(const wlr_output* output) const noexcept {
         if (!output) {
             return nullptr;

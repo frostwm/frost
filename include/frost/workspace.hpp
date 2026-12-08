@@ -68,6 +68,7 @@ namespace frost {
         [[nodiscard]] layout::Context layout_context() const;
 
     private:
+        [[nodiscard]] const LayoutConfig& layout_config() const noexcept;
         void swap_windows(Window* a, Window* b);
         void sync_layout();
 

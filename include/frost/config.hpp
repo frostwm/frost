@@ -109,6 +109,11 @@ namespace frost {
         BorderConfig border{};
     };
 
+    struct WorkspaceConfig {
+        uint32_t id = 1;
+        LayoutConfig layout{};
+    };
+
     struct RoundingConfig {
         int32_t radius = 0;
         float power = 2.0f;
@@ -194,6 +199,7 @@ namespace frost {
         GesturesConfig gestures;
         CursorConfig cursor;
         LayoutConfig layout;
+        std::vector<WorkspaceConfig> workspaces;
         DecorationConfig decoration;
         AnimationConfig animations;
         std::vector<EnvironmentVariable> environment;
@@ -218,6 +224,7 @@ namespace frost {
         [[nodiscard]] const GesturesConfig& gestures() const noexcept { return m_data.gestures; }
         [[nodiscard]] const CursorConfig& cursor() const noexcept { return m_data.cursor; }
         [[nodiscard]] const LayoutConfig& layout() const noexcept { return m_data.layout; }
+        [[nodiscard]] const LayoutConfig& layout(uint32_t workspace_id) const noexcept;
         [[nodiscard]] const DecorationConfig& decoration() const noexcept { return m_data.decoration; }
         [[nodiscard]] const AnimationConfig& animations() const noexcept { return m_data.animations; }
         [[nodiscard]] std::span<const EnvironmentVariable> environment() const noexcept { return m_data.environment; }

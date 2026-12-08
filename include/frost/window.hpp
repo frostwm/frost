@@ -18,6 +18,7 @@ namespace frost {
     class Workspace;
     class Output;
     struct BorderConfig;
+    struct LayoutConfig;
 
     class Window {
     public:
@@ -201,6 +202,7 @@ namespace frost {
         void update_foreign_toplevel() noexcept;
         void flash_urgent() noexcept;
         void cancel_bell_timer() noexcept;
+        [[nodiscard]] const LayoutConfig& layout_config() const noexcept;
         [[nodiscard]] const std::array<float, 4>& border_color(const BorderConfig& cfg) const noexcept;
         [[nodiscard]] bool is_smart_borderless() const noexcept;
 

@@ -16,7 +16,7 @@ namespace frost {
 
     Workspace::Workspace(uint32_t id, Output& output, Scene& scene, wlr_ext_workspace_group_handle_v1* group)
         : m_id(id), m_output(output), m_tree(scene.windows()->create_tree()),
-          m_layout(layout::create(output.compositor().config().layout().mode)) {
+          m_layout(layout::create(output.compositor().config().layout(id).mode)) {
         m_tree->set_enabled(false);
         set_protocol_group(group);
     }
@@ -189,8 +189,12 @@ namespace frost {
         return cur;
     }
 
+    const LayoutConfig& Workspace::layout_config() const noexcept {
+        return m_output.compositor().config().layout(m_id);
+    }
+
     void Workspace::sync_layout() {
-        const Layout mode = m_output.compositor().config().layout().mode;
+        const Layout mode = layout_config().mode;
         if (m_layout->mode() == mode) {
             return;
         }
@@ -221,13 +225,13 @@ namespace frost {
             .windows = std::move(tiled_windows),
             .focus_stack = std::move(tiled_focus_stack),
             .usable = m_output.usable_area(),
-            .config = m_output.compositor().config().layout(),
+            .config = layout_config(),
         };
     }
 
     void Workspace::arrange() {
         sync_layout();
-        const auto& layout_cfg = m_output.compositor().config().layout();
+        const auto& layout_cfg = layout_config();
         const wlr_box full = m_output.layout_box();
         const wlr_box& usable = m_output.usable_area();
 
@@ -443,7 +447,7 @@ namespace frost {
             return;
         }
 
-        auto closing = ClosingWindow::capture(m_tree, *window, comp.config().layout().border, initial_progress);
+        auto closing = ClosingWindow::capture(m_tree, *window, layout_config().border, initial_progress);
         if (!closing) {
             return;
         }
