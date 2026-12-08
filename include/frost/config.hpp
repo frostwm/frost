@@ -1,5 +1,6 @@
 #pragma once
 
+#include "frost/config/kdl.hpp"
 #include "frost/wlroots.hpp"
 
 #include <array>
@@ -179,6 +180,27 @@ namespace frost {
         bool locked = false;
     };
 
+    struct ConfigError {
+        std::optional<kdl::SourceLoc> loc;
+        std::string message;
+    };
+
+    struct ConfigData {
+        bool middle_click_paste = true;
+        KeyboardConfig keyboard;
+        MouseConfig mouse;
+        TouchpadConfig touchpad;
+        std::vector<OutputConfig> outputs;
+        GesturesConfig gestures;
+        CursorConfig cursor;
+        LayoutConfig layout;
+        DecorationConfig decoration;
+        AnimationConfig animations;
+        std::vector<EnvironmentVariable> environment;
+        std::vector<Action> autostart;
+        std::vector<Keybind> keybinds;
+    };
+
     class Config {
     public:
         explicit Config(wl_event_loop* event_loop, std::optional<std::filesystem::path> custom_path = std::nullopt,
@@ -188,29 +210,33 @@ namespace frost {
         Config(const Config&) = delete;
         Config& operator=(const Config&) = delete;
 
-        [[nodiscard]] bool middle_click_paste() const noexcept { return m_middle_click_paste; }
-        [[nodiscard]] const KeyboardConfig& keyboard() const noexcept { return m_keyboard; }
-        [[nodiscard]] const MouseConfig& mouse() const noexcept { return m_mouse; }
-        [[nodiscard]] const TouchpadConfig& touchpad() const noexcept { return m_touchpad; }
+        [[nodiscard]] bool middle_click_paste() const noexcept { return m_data.middle_click_paste; }
+        [[nodiscard]] const KeyboardConfig& keyboard() const noexcept { return m_data.keyboard; }
+        [[nodiscard]] const MouseConfig& mouse() const noexcept { return m_data.mouse; }
+        [[nodiscard]] const TouchpadConfig& touchpad() const noexcept { return m_data.touchpad; }
         [[nodiscard]] const OutputConfig* output_config(const wlr_output* output) const noexcept;
-        [[nodiscard]] const GesturesConfig& gestures() const noexcept { return m_gestures; }
-        [[nodiscard]] const CursorConfig& cursor() const noexcept { return m_cursor; }
-        [[nodiscard]] const LayoutConfig& layout() const noexcept { return m_layout; }
-        [[nodiscard]] const DecorationConfig& decoration() const noexcept { return m_decoration; }
-        [[nodiscard]] const AnimationConfig& animations() const noexcept { return m_animations; }
-        [[nodiscard]] std::span<const EnvironmentVariable> environment() const noexcept { return m_environment; }
-        [[nodiscard]] std::span<const Action> autostart() const noexcept { return m_autostart; }
-        [[nodiscard]] std::span<const Keybind> keybinds() const noexcept { return m_keybinds; }
+        [[nodiscard]] const GesturesConfig& gestures() const noexcept { return m_data.gestures; }
+        [[nodiscard]] const CursorConfig& cursor() const noexcept { return m_data.cursor; }
+        [[nodiscard]] const LayoutConfig& layout() const noexcept { return m_data.layout; }
+        [[nodiscard]] const DecorationConfig& decoration() const noexcept { return m_data.decoration; }
+        [[nodiscard]] const AnimationConfig& animations() const noexcept { return m_data.animations; }
+        [[nodiscard]] std::span<const EnvironmentVariable> environment() const noexcept { return m_data.environment; }
+        [[nodiscard]] std::span<const Action> autostart() const noexcept { return m_data.autostart; }
+        [[nodiscard]] std::span<const Keybind> keybinds() const noexcept { return m_data.keybinds; }
+        [[nodiscard]] std::span<const ConfigError> errors() const noexcept { return m_errors; }
+        [[nodiscard]] bool has_errors() const noexcept { return !m_errors.empty(); }
 
         void set_on_reload(std::move_only_function<void()> callback) { m_on_reload = std::move(callback); }
+        void set_on_error(std::move_only_function<void()> callback) { m_on_error = std::move(callback); }
         bool reload();
 
     private:
         static std::filesystem::path resolve_path(const std::optional<std::filesystem::path>& custom_path);
         void setup_watcher(wl_event_loop* event_loop);
         void update_watches();
-        bool load_from_string(std::string_view content, const char* source_name);
-        bool generate_default_config();
+        bool load_from_string(std::string_view content, const char* source_name, bool record_errors = true);
+        bool fail_load(ConfigError err, bool record_errors);
+        bool generate_default_config(std::vector<ConfigError>& errors);
 
         std::filesystem::path m_path;
         std::filesystem::path m_real_filename;
@@ -219,20 +245,10 @@ namespace frost {
         wl_event_source* m_inotify_source = nullptr;
         std::vector<int> m_watch_descriptors;
         std::move_only_function<void()> m_on_reload;
+        std::move_only_function<void()> m_on_error;
+        std::vector<ConfigError> m_errors;
 
-        bool m_middle_click_paste = true;
-        KeyboardConfig m_keyboard;
-        MouseConfig m_mouse;
-        TouchpadConfig m_touchpad;
-        std::vector<OutputConfig> m_outputs;
-        GesturesConfig m_gestures;
-        CursorConfig m_cursor;
-        LayoutConfig m_layout;
-        DecorationConfig m_decoration;
-        AnimationConfig m_animations;
-        std::vector<EnvironmentVariable> m_environment;
-        std::vector<Action> m_autostart;
-        std::vector<Keybind> m_keybinds;
+        ConfigData m_data;
     };
 
 }

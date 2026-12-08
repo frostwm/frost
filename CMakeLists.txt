@@ -6,18 +6,6 @@ set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_SCAN_FOR_MODULES OFF)
 set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 
-include(FetchContent)
-set(BUILD_TESTS OFF CACHE BOOL "" FORCE)
-set(BUILD_SHARED_LIBS OFF CACHE BOOL "" FORCE)
-FetchContent_Declare(
-    ckdl
-    SYSTEM
-    EXCLUDE_FROM_ALL
-    GIT_REPOSITORY https://github.com/tjol/ckdl.git
-    GIT_TAG        c9c33fe64446287215e80705545139d92a48f829
-)
-FetchContent_MakeAvailable(ckdl)
-
 find_package(nlohmann_json 3.12 REQUIRED)
 
 find_package(PkgConfig REQUIRED)
@@ -78,14 +66,16 @@ add_library(frost_lib STATIC
         src/workspace.cpp
         src/popup.cpp
         src/layer.cpp
-        src/config.cpp
+        src/config/kdl.cpp
+        src/config/parser.cpp
+        src/config/config.cpp
         src/log.cpp
         src/animation.cpp
         src/ipc/server.cpp
 )
 
 target_include_directories(frost_lib PUBLIC include "${GEN_PROTO_DIR}")
-target_link_libraries(frost_lib PUBLIC PkgConfig::DEPS kdlpp nlohmann_json::nlohmann_json)
+target_link_libraries(frost_lib PUBLIC PkgConfig::DEPS nlohmann_json::nlohmann_json)
 target_compile_definitions(frost_lib PUBLIC FROST_VERSION="${PROJECT_VERSION}")
 target_compile_options(frost_lib PRIVATE -Wall -Wextra -Wno-c23-extensions)
 

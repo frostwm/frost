@@ -1,6 +1,2 @@
-# Upstream ckdl leak (src/parser.c): assigning self->tmp_string_key when parsing
-# a KDL property does not free the previously stored node/property key.
-leak:kdl_parser_next_event
-
 # Fontconfig retains process-lifetime font caches initialized via Pango.
 leak:libfontconfig.so

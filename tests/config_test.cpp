@@ -1,5 +1,6 @@
 #include "env.hpp"
 #include "frost/config.hpp"
+#include "frost/config/kdl.hpp"
 
 #include <gtest/gtest.h>
 #include <wayland-server-core.h>
@@ -7,10 +8,12 @@
 
 #include <array>
 #include <atomic>
+#include <cmath>
 #include <cstdint>
 #include <cstring>
 #include <filesystem>
 #include <fstream>
+#include <limits>
 #include <memory>
 #include <optional>
 #include <span>
@@ -23,6 +26,230 @@
 namespace frost {
 
     namespace {
+
+        TEST(KdlTest, ParsesEmptyDocumentCommentsAndBom) {
+            const auto empty = kdl::parse("");
+            ASSERT_TRUE(empty.has_value());
+            EXPECT_TRUE(empty->nodes.empty());
+
+            const auto bom_and_comments =
+                kdl::parse("\xEF\xBB\xBF // line comment\n /* outer /* inner */ still outer */ \r\n");
+            ASSERT_TRUE(bom_and_comments.has_value());
+            EXPECT_TRUE(bom_and_comments->nodes.empty());
+        }
+
+        TEST(KdlTest, ParsesNodesArgumentsPropertiesChildrenAndLocations) {
+            const auto doc = kdl::parse("alpha 1 \"two\" key=3 key = #true {\n"
+                                        "    beta (u8)42 \"str\"; gamma\n"
+                                        "}\n");
+            ASSERT_TRUE(doc.has_value());
+            ASSERT_EQ(doc->nodes.size(), 1U);
+
+            const kdl::Node& alpha = doc->nodes[0];
+            EXPECT_EQ(alpha.name, "alpha");
+            EXPECT_EQ(alpha.loc, (kdl::SourceLoc{.line = 1, .column = 1}));
+            ASSERT_EQ(alpha.args.size(), 2U);
+            EXPECT_EQ(alpha.args[0].as_int(), std::optional<int64_t>{1});
+            EXPECT_EQ(alpha.args[0].loc, (kdl::SourceLoc{.line = 1, .column = 7}));
+            EXPECT_EQ(alpha.args[1].as_string(), std::optional<std::string_view>{"two"});
+            EXPECT_EQ(alpha.args[1].loc, (kdl::SourceLoc{.line = 1, .column = 9}));
+
+            ASSERT_EQ(alpha.properties.size(), 1U);
+            EXPECT_EQ(alpha.properties[0].key, "key");
+            EXPECT_EQ(alpha.properties[0].value.as_bool(), std::optional<bool>{true});
+            EXPECT_EQ(alpha.properties[0].loc, (kdl::SourceLoc{.line = 1, .column = 21}));
+
+            ASSERT_EQ(alpha.children.size(), 2U);
+            EXPECT_EQ(alpha.children[0].name, "beta");
+            EXPECT_EQ(alpha.children[0].loc, (kdl::SourceLoc{.line = 2, .column = 5}));
+            ASSERT_EQ(alpha.children[0].args.size(), 2U);
+            EXPECT_EQ(alpha.children[0].args[0].type_annotation, std::optional<std::string>{"u8"});
+            EXPECT_EQ(alpha.children[0].args[0].as_int(), std::optional<int64_t>{42});
+            EXPECT_EQ(alpha.children[0].args[0].loc, (kdl::SourceLoc{.line = 2, .column = 10}));
+            EXPECT_EQ(alpha.children[1].name, "gamma");
+            EXPECT_EQ(alpha.children[1].loc, (kdl::SourceLoc{.line = 2, .column = 24}));
+        }
+
+        TEST(KdlTest, ParsesNumbersAndKeywords) {
+            const auto doc = kdl::parse(
+                "nums 0 -42 +1_000 0x1a_F 0o7_55 0b1010_0101 3.14 -1.5e-2 +2e+3 #true #false #null #inf #-inf #nan "
+                "-9223372036854775808 0xabcdef1234567890 0xABCDEF0123456789abcdef 1.23E+1000 1.23E-1000");
+            ASSERT_TRUE(doc.has_value());
+            ASSERT_EQ(doc->nodes.size(), 1U);
+            const auto& args = doc->nodes[0].args;
+            ASSERT_EQ(args.size(), 20U);
+
+            EXPECT_EQ(args[0].as_int(), std::optional<int64_t>{0});
+            EXPECT_EQ(args[1].as_int(), std::optional<int64_t>{-42});
+            EXPECT_EQ(args[2].as_int(), std::optional<int64_t>{1000});
+            EXPECT_EQ(args[3].as_int(), std::optional<int64_t>{0x1AF});
+            EXPECT_EQ(args[4].as_int(), std::optional<int64_t>{0755});
+            EXPECT_EQ(args[5].as_int(), std::optional<int64_t>{0b10100101});
+            EXPECT_TRUE(args[6].is_float());
+            EXPECT_FALSE(args[6].is_int());
+            ASSERT_TRUE(args[6].as_double().has_value());
+            EXPECT_DOUBLE_EQ(args[6].as_double().value_or(0.0), 3.14);
+            ASSERT_TRUE(args[7].as_double().has_value());
+            EXPECT_DOUBLE_EQ(args[7].as_double().value_or(0.0), -0.015);
+            ASSERT_TRUE(args[8].as_double().has_value());
+            EXPECT_DOUBLE_EQ(args[8].as_double().value_or(0.0), 2000.0);
+            EXPECT_EQ(args[9].as_bool(), std::optional<bool>{true});
+            EXPECT_EQ(args[10].as_bool(), std::optional<bool>{false});
+            EXPECT_TRUE(args[11].is_null());
+            const double pos_inf = args[12].as_double().value_or(0.0);
+            const double neg_inf = args[13].as_double().value_or(0.0);
+            const double nan_val = args[14].as_double().value_or(0.0);
+            EXPECT_TRUE(std::isinf(pos_inf) && pos_inf > 0.0);
+            EXPECT_TRUE(std::isinf(neg_inf) && neg_inf < 0.0);
+            EXPECT_TRUE(std::isnan(nan_val));
+            EXPECT_EQ(args[15].as_int(), std::optional<int64_t>{std::numeric_limits<int64_t>::min()});
+            EXPECT_TRUE(args[16].is_float());
+            EXPECT_DOUBLE_EQ(args[16].as_double().value_or(0.0), 12379813812177893520.0);
+            EXPECT_TRUE(args[17].is_float());
+            EXPECT_DOUBLE_EQ(args[17].as_double().value_or(0.0), 207698809136909011942886895.0);
+            const double huge = args[18].as_double().value_or(0.0);
+            const double tiny = args[19].as_double().value_or(1.0);
+            EXPECT_TRUE(std::isinf(huge) && huge > 0.0);
+            EXPECT_DOUBLE_EQ(tiny, 0.0);
+        }
+
+        TEST(KdlTest, ParsesQuotedRawAndMultilineStrings) {
+            const auto doc = kdl::parse(R"kdl(
+s1 "a\nb\tc\s\"\\\/\u{2603}"
+)kdl");
+            EXPECT_FALSE(doc.has_value());
+
+            const auto valid = kdl::parse(R"kdl(
+s1 "a\nb\tc\s\"\\\u{2603}"
+s2 "hello \
+    world"
+s3 #"raw\n"quote""# ##"raw "#inside#" "##
+s4 """
+    line1
+
+    line2\s
+    """
+s5 #"""
+    raw1
+    \n kept
+    """#
+s6 """
+    """
+)kdl");
+            ASSERT_TRUE(valid.has_value()) << valid.error().message;
+            ASSERT_EQ(valid->nodes.size(), 6U);
+            EXPECT_EQ(valid->nodes[0].args[0].as_string(), std::optional<std::string_view>{"a\nb\tc \"\\\xE2\x98\x83"});
+            EXPECT_EQ(valid->nodes[1].args[0].as_string(), std::optional<std::string_view>{"hello world"});
+            EXPECT_EQ(valid->nodes[2].args[0].as_string(), std::optional<std::string_view>{R"(raw\n"quote")"});
+            EXPECT_EQ(valid->nodes[2].args[1].as_string(), std::optional<std::string_view>{R"(raw "#inside#" )"});
+            EXPECT_EQ(valid->nodes[3].args[0].as_string(), std::optional<std::string_view>{"line1\n\nline2 "});
+            EXPECT_EQ(valid->nodes[4].args[0].as_string(), std::optional<std::string_view>{"raw1\n\\n kept"});
+            EXPECT_EQ(valid->nodes[5].args[0].as_string(), std::optional<std::string_view>{""});
+        }
+
+        TEST(KdlTest, ParsesSlashdashLineContinuationsAndTypeAnnotations) {
+            const auto doc = kdl::parse(R"kdl(
+\
+/-ignored-node 1 2 {
+    nested
+}
+( \
+    mytype \
+) \
+kept/-"no-space-arg" /- "skipped-arg" \ // continuation comment
+    "real-arg"/-skipped=1 real \
+    = \
+    2/-{ skipped-child } {
+    child
+    \ // escline in child block
+    second
+} /- { trailing-skipped }
+)kdl");
+            ASSERT_TRUE(doc.has_value()) << doc.error().message;
+            ASSERT_EQ(doc->nodes.size(), 1U);
+            const kdl::Node& node = doc->nodes[0];
+            EXPECT_EQ(node.name, "kept");
+            EXPECT_EQ(node.type_annotation, std::optional<std::string>{"mytype"});
+            ASSERT_EQ(node.args.size(), 1U);
+            EXPECT_EQ(node.args[0].as_string(), std::optional<std::string_view>{"real-arg"});
+            ASSERT_EQ(node.properties.size(), 1U);
+            EXPECT_EQ(node.properties[0].key, "real");
+            EXPECT_EQ(node.properties[0].value.as_int(), std::optional<int64_t>{2});
+            ASSERT_EQ(node.children.size(), 2U);
+            EXPECT_EQ(node.children[0].name, "child");
+            EXPECT_EQ(node.children[1].name, "second");
+
+            const auto vt_nodes = kdl::parse("first\x0Bsecond\n");
+            ASSERT_TRUE(vt_nodes.has_value());
+            ASSERT_EQ(vt_nodes->nodes.size(), 2U);
+            EXPECT_EQ(vt_nodes->nodes[0].name, "first");
+            EXPECT_EQ(vt_nodes->nodes[1].name, "second");
+        }
+
+        TEST(KdlTest, ReportsAccurateLocationsForSyntaxAndV1KeywordErrors) {
+            const auto v1_bool = kdl::parse("animations {\n    off false\n}\n");
+            ASSERT_FALSE(v1_bool.has_value());
+            EXPECT_EQ(v1_bool.error().loc, (kdl::SourceLoc{.line = 2, .column = 9}));
+            EXPECT_NE(v1_bool.error().message.find("#false"), std::string::npos);
+
+            const auto stray_brace = kdl::parse("a 1\n}\n");
+            ASSERT_FALSE(stray_brace.has_value());
+            EXPECT_EQ(stray_brace.error().loc, (kdl::SourceLoc{.line = 2, .column = 1}));
+
+            const auto unclosed = kdl::parse("a {\n    b 1\n");
+            ASSERT_FALSE(unclosed.has_value());
+            EXPECT_EQ(unclosed.error().loc, (kdl::SourceLoc{.line = 1, .column = 3}));
+
+            const auto bad_num = kdl::parse("a .5\n");
+            ASSERT_FALSE(bad_num.has_value());
+            EXPECT_EQ(bad_num.error().loc, (kdl::SourceLoc{.line = 1, .column = 3}));
+
+            const auto bad_utf8 = kdl::parse("a \"\xFF\"");
+            ASSERT_FALSE(bad_utf8.has_value());
+            EXPECT_EQ(bad_utf8.error().loc, (kdl::SourceLoc{.line = 1, .column = 4}));
+
+            const auto bad_ctrl = kdl::parse("a\x01");
+            ASSERT_FALSE(bad_ctrl.has_value());
+            EXPECT_EQ(bad_ctrl.error().loc, (kdl::SourceLoc{.line = 1, .column = 2}));
+
+            const auto bad_dedent = kdl::parse("a \"\"\"\n  x\n    \"\"\"");
+            ASSERT_FALSE(bad_dedent.has_value());
+
+            const auto dup_children = kdl::parse("a { b } { c }");
+            ASSERT_FALSE(dup_children.has_value());
+
+            const auto trailing_arg = kdl::parse("a { b } 1");
+            ASSERT_FALSE(trailing_arg.has_value());
+
+            const auto slashed_child_before_arg = kdl::parse("a /- { b } 1");
+            ASSERT_FALSE(slashed_child_before_arg.has_value());
+
+            const auto slashed_child_before_slashed_arg = kdl::parse("a /- { b } /- 1");
+            ASSERT_FALSE(slashed_child_before_slashed_arg.has_value());
+
+            const auto standalone_semi = kdl::parse(";");
+            ASSERT_FALSE(standalone_semi.has_value());
+            EXPECT_EQ(standalone_semi.error().loc, (kdl::SourceLoc{.line = 1, .column = 1}));
+
+            const auto missing_prop_val = kdl::parse("a key=\n");
+            ASSERT_FALSE(missing_prop_val.has_value());
+            EXPECT_EQ(missing_prop_val.error().loc, (kdl::SourceLoc{.line = 1, .column = 7}));
+            EXPECT_EQ(missing_prop_val.error().message, "unexpected newline");
+
+            const auto dangling_sd_semi = kdl::parse("/- ;");
+            ASSERT_FALSE(dangling_sd_semi.has_value());
+            EXPECT_EQ(dangling_sd_semi.error().loc, (kdl::SourceLoc{.line = 1, .column = 1}));
+
+            std::string deeply_nested;
+            for (int i = 0; i < 140; ++i) {
+                deeply_nested.append("n { ");
+            }
+            for (int i = 0; i < 140; ++i) {
+                deeply_nested.append("} ");
+            }
+            const auto too_deep = kdl::parse(deeply_nested);
+            ASSERT_FALSE(too_deep.has_value());
+        }
 
         std::atomic<uint64_t> g_temp_counter{0};
 
@@ -235,33 +462,15 @@ namespace frost {
             EXPECT_DOUBLE_EQ(cfg.animations().slowdown, 2.5);
         }
 
-        TEST_F(ConfigTest, SupportsKdlV1Fallback) {
-            const auto path = write_config(R"(
-                animations {
-                    off false
-                }
-                input {
-                    middle-click-paste false
-                    mouse {
-                        off true
-                        off false
-                    }
-                    touchpad {
-                        off true
-                        off false
-                        disable-while-typing false
-                        disable-while-trackpointing true
-                    }
-                }
-            )");
+        TEST_F(ConfigTest, RejectsKdlV1BareBooleansWithLineAndColumn) {
+            const auto path = write_config("animations {\n    off false\n}\n");
 
             const Config cfg(nullptr, path);
-            EXPECT_TRUE(cfg.animations().enabled);
-            EXPECT_FALSE(cfg.middle_click_paste());
-            EXPECT_TRUE(cfg.mouse().enabled);
-            EXPECT_TRUE(cfg.touchpad().enabled);
-            EXPECT_EQ(cfg.touchpad().disable_while_typing, std::optional<bool>{false});
-            EXPECT_EQ(cfg.touchpad().disable_while_trackpointing, std::optional<bool>{true});
+            EXPECT_FALSE(cfg.keybinds().empty());
+            ASSERT_TRUE(cfg.has_errors());
+            ASSERT_EQ(cfg.errors().size(), 1U);
+            EXPECT_EQ(cfg.errors()[0].loc, (std::optional<kdl::SourceLoc>{kdl::SourceLoc{.line = 2, .column = 9}}));
+            EXPECT_NE(cfg.errors()[0].message.find("#false"), std::string::npos);
         }
 
         TEST_F(ConfigTest, ParsesOutputsModesOverridesAndMatching) {
@@ -453,14 +662,20 @@ namespace frost {
 
             Config cfg(nullptr, path);
             int reload_count = 0;
+            int error_count = 0;
             cfg.set_on_reload([&] { ++reload_count; });
+            cfg.set_on_error([&] { ++error_count; });
 
+            EXPECT_FALSE(cfg.has_errors());
             EXPECT_EQ(cfg.layout().mode, Layout::Master);
             EXPECT_EQ(cfg.layout().gaps.inner, 4);
 
             write_config("layout { unclosed");
             EXPECT_FALSE(cfg.reload());
             EXPECT_EQ(reload_count, 0);
+            EXPECT_EQ(error_count, 1);
+            ASSERT_TRUE(cfg.has_errors());
+            EXPECT_EQ(cfg.errors()[0].loc, (std::optional<kdl::SourceLoc>{kdl::SourceLoc{.line = 1, .column = 8}}));
             EXPECT_EQ(cfg.layout().mode, Layout::Master);
             EXPECT_EQ(cfg.layout().gaps.inner, 4);
 
@@ -472,8 +687,36 @@ namespace frost {
             )");
             EXPECT_TRUE(cfg.reload());
             EXPECT_EQ(reload_count, 1);
+            EXPECT_EQ(error_count, 1);
+            EXPECT_FALSE(cfg.has_errors());
             EXPECT_EQ(cfg.layout().mode, Layout::Monocle);
             EXPECT_EQ(cfg.layout().gaps.inner, 16);
+        }
+
+        TEST_F(ConfigTest, RecordsSemanticErrorLocationsAndClearsOnCleanReload) {
+            const auto path = write_config("unknown-section {}\n"
+                                           "layout {\n"
+                                           "    gaps { inner -1; }\n"
+                                           "}\n"
+                                           "binds {\n"
+                                           "    Mod+T { spawn; }\n"
+                                           "}\n"
+                                           "autostart {\n"
+                                           "    unknown-action\n"
+                                           "}\n");
+
+            Config cfg(nullptr, path);
+            ASSERT_TRUE(cfg.has_errors());
+            ASSERT_EQ(cfg.errors().size(), 4U);
+            EXPECT_EQ(cfg.errors()[0].loc, (std::optional<kdl::SourceLoc>{kdl::SourceLoc{.line = 1, .column = 1}}));
+            EXPECT_EQ(cfg.errors()[1].loc, (std::optional<kdl::SourceLoc>{kdl::SourceLoc{.line = 3, .column = 18}}));
+            EXPECT_EQ(cfg.errors()[2].loc, (std::optional<kdl::SourceLoc>{kdl::SourceLoc{.line = 6, .column = 13}}));
+            EXPECT_EQ(cfg.errors()[3].loc, (std::optional<kdl::SourceLoc>{kdl::SourceLoc{.line = 9, .column = 5}}));
+
+            write_config("layout {\n    gaps { inner 8; }\n}\n");
+            EXPECT_TRUE(cfg.reload());
+            EXPECT_FALSE(cfg.has_errors());
+            EXPECT_TRUE(cfg.errors().empty());
         }
 
         TEST_F(ConfigTest, InotifyWatcherReloadsOnInPlaceWriteAndAtomicRename) {
@@ -601,6 +844,7 @@ namespace frost {
             const auto expected_path = m_dir / "frost" / "config.kdl";
             ASSERT_TRUE(std::filesystem::exists(expected_path));
             EXPECT_GT(std::filesystem::file_size(expected_path), 0U);
+            EXPECT_FALSE(cfg.has_errors());
             EXPECT_FALSE(cfg.keybinds().empty());
         }
 
