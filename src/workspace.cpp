@@ -148,12 +148,15 @@ namespace frost {
         m_output.compositor().input().cursor().cancel_grab(window);
     }
 
+    bool Workspace::is_urgent() const noexcept {
+        return std::ranges::any_of(m_windows, &Window::is_urgent);
+    }
+
     void Workspace::update_urgency() noexcept {
         if (!m_handle) {
             return;
         }
-        const bool urgent = std::ranges::any_of(m_windows, [](const Window* w) { return w->is_urgent(); });
-        wlr_ext_workspace_handle_v1_set_urgent(m_handle, urgent);
+        wlr_ext_workspace_handle_v1_set_urgent(m_handle, is_urgent());
     }
 
     Window* Workspace::cycle() {

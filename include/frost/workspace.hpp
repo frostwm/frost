@@ -42,6 +42,7 @@ namespace frost {
 
         void promote(Window* window);
         void remove(Window* window) noexcept;
+        [[nodiscard]] bool is_urgent() const noexcept;
         void update_urgency() noexcept;
         Window* cycle();
         [[nodiscard]] Window* resolve_modal(Window* window) const noexcept;

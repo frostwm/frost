@@ -3,9 +3,11 @@
 #include "frost/log.hpp"
 #include "frost/output.hpp"
 #include "frost/util.hpp"
+#include "frost/workspace.hpp"
 
 #include <nlohmann/json.hpp>
 
+#include <algorithm>
 #include <array>
 #include <cerrno>
 #include <cstdlib>
@@ -19,6 +21,7 @@
 #include <sys/un.h>
 #include <unistd.h>
 #include <utility>
+#include <vector>
 
 namespace frost::ipc {
 
@@ -86,6 +89,19 @@ namespace frost::ipc {
                 {"logical", std::move(logical)},
                 {"modes", std::move(modes)},
                 {"current_mode", current_mode ? json(*current_mode) : json(nullptr)},
+            };
+        }
+
+        json workspace_to_json(const Workspace* ws, const Output* output, const Output* focused_output) {
+            const wlr_output* raw = output->raw();
+            const bool active = &output->active_workspace() == ws;
+            return {
+                {"id", ws->id()},
+                {"output", raw->name ? raw->name : ""},
+                {"active", active},
+                {"focused", active && output == focused_output},
+                {"urgent", ws->is_urgent()},
+                {"window_count", ws->windows().size()},
             };
         }
 
@@ -363,6 +379,26 @@ namespace frost::ipc {
                 json list = json::array();
                 for (const auto& out : m_compositor.outputs()) {
                     list.push_back(output_to_json(out.get(), m_compositor));
+                }
+                return make_ok(list);
+            }
+            if (cmd == "workspaces") {
+                const Output* focused_output = m_compositor.focused_output();
+                json list = json::array();
+                std::vector<const Workspace*> sorted;
+                for (const auto& out : m_compositor.outputs()) {
+                    if (out->is_config_disabled()) {
+                        continue;
+                    }
+                    sorted.clear();
+                    sorted.reserve(out->workspaces().size());
+                    for (const auto& ws : out->workspaces()) {
+                        sorted.push_back(ws.get());
+                    }
+                    std::ranges::sort(sorted, {}, &Workspace::id);
+                    for (const Workspace* ws : sorted) {
+                        list.push_back(workspace_to_json(ws, out.get(), focused_output));
+                    }
                 }
                 return make_ok(list);
             }

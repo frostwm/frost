@@ -6,6 +6,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <filesystem>
+#include <format>
 #include <optional>
 #include <print>
 #include <span>
@@ -293,12 +294,54 @@ namespace {
         }
     }
 
+    void print_workspaces(const json& workspaces) {
+        std::optional<std::string_view> current_output;
+        for (const auto& ws : workspaces) {
+            if (!ws.is_object()) {
+                continue;
+            }
+            const std::string_view output = get_string(ws, "output");
+            if (!current_output || *current_output != output) {
+                if (current_output) {
+                    std::println("");
+                }
+                std::println("Output \"{}\"", output);
+                current_output = output;
+            }
+
+            const int64_t id = get_int(ws, "id").value_or(0);
+            const bool active = get_bool(ws, "active");
+            const bool focused = get_bool(ws, "focused");
+            const bool urgent = get_bool(ws, "urgent");
+            const int64_t windows = get_int(ws, "window_count").value_or(0);
+
+            std::string line = std::format("  {} {}", active ? "*" : " ", id);
+            if (windows == 1) {
+                line.append(" (1 window)");
+            } else if (windows > 1) {
+                line.append(std::format(" ({} windows)", windows));
+            }
+            if (focused) {
+                line.append(" [focused]");
+            }
+            if (urgent) {
+                line.append(" [urgent]");
+            }
+            std::println("{}", line);
+        }
+
+        if (!current_output) {
+            std::println("No workspaces.");
+        }
+    }
+
     void print_usage(std::string_view prog) {
         std::println("Usage: {} [-j|--json] [-h|--help] <command>", prog);
         std::println("");
         std::println("Commands:");
-        std::println("  outputs  List outputs");
-        std::println("  version  Show compositor version");
+        std::println("  outputs     List outputs");
+        std::println("  workspaces  List workspaces");
+        std::println("  version     Show compositor version");
     }
 
 }
@@ -334,7 +377,7 @@ int main(int argc, char* argv[]) {
         return 1;
     }
 
-    if (*cmd != "outputs" && *cmd != "version") {
+    if (*cmd != "outputs" && *cmd != "workspaces" && *cmd != "version") {
         std::println(stderr, "frostctl: unknown command '{}'", *cmd);
         print_usage(prog);
         return 1;
@@ -407,6 +450,12 @@ int main(int argc, char* argv[]) {
                 print_output(out);
             }
         }
+    } else if (*cmd == "workspaces") {
+        if (!response.contains("data") || !response["data"].is_array()) {
+            std::println(stderr, "frostctl: invalid workspaces response");
+            return 1;
+        }
+        print_workspaces(response["data"]);
     } else if (*cmd == "version") {
         if (!response.contains("data") || !response["data"].is_object() ||
             get_string(response["data"], "version").empty()) {
