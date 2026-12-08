@@ -4,6 +4,7 @@ include(GoogleTest)
 add_executable(frost_unit_tests
     animation_test.cpp
     config_test.cpp
+    ipc_test.cpp
     layout_test.cpp
     listener_test.cpp
     render_test.cpp
