@@ -1246,6 +1246,16 @@ namespace frost {
         output->add_layer(layer_surface);
     }
 
+    void Compositor::on_layer_mapped(Layer& layer) {
+        if (!layer.is_exclusive() || is_session_locked() || is_exit_dialog_open()) {
+            return;
+        }
+        const auto* excl = exclusive_layer();
+        if (excl == &layer || (layer.output().is_enabled() && (!excl || layer.layer() >= excl->layer()))) {
+            focus_layer(&layer);
+        }
+    }
+
     void Compositor::focus_layer(Layer* layer) {
         if (!layer || !layer->is_mapped() || is_session_locked() || is_exit_dialog_open()) {
             return;

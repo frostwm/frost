@@ -55,14 +55,7 @@ namespace frost {
                   m_layer_surface->_namespace ? m_layer_surface->_namespace : "");
 
         m_output.arrange_layers();
-
-        if (is_exclusive() && !m_output.compositor().is_session_locked() &&
-            !m_output.compositor().is_exit_dialog_open()) {
-            const auto* excl = m_output.compositor().exclusive_layer();
-            if (excl == this || (m_output.is_enabled() && (!excl || layer() >= excl->layer()))) {
-                m_output.compositor().focus_layer(this);
-            }
-        }
+        m_output.compositor().on_layer_mapped(*this);
     }
 
     void Layer::on_unmap() {

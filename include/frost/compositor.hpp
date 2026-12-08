@@ -147,6 +147,7 @@ namespace frost {
         void cancel_animations();
         void focus_surface(wlr_surface* surface);
         void refocus();
+        void on_layer_mapped(Layer& layer);
         void focus_layer(Layer* layer);
         void dismiss_popups(scene::Tree* root = nullptr, scene::Tree* except_root = nullptr);
         void update_popup_positions() noexcept;
