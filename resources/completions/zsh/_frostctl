@@ -5,6 +5,7 @@ _frostctl_commands=(
     'outputs:List outputs'
     'workspaces:List workspaces'
     'windows:List windows'
+    'layers:List layers'
     'pick-window:Pick a window interactively'
     'version:Show compositor version'
 )

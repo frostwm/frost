@@ -1,5 +1,6 @@
 #include "frost/ipc.hpp"
 #include "frost/compositor.hpp"
+#include "frost/layer.hpp"
 #include "frost/log.hpp"
 #include "frost/output.hpp"
 #include "frost/util.hpp"
@@ -126,6 +127,59 @@ namespace frost::ipc {
                 {"urgent", window->is_urgent()},
                 {"xwayland", window->xwayland_surface() != nullptr},
                 {"geometry", {{"x", box.x}, {"y", box.y}, {"width", box.width}, {"height", box.height}}},
+            };
+        }
+
+        [[nodiscard]] constexpr std::string_view layer_name(zwlr_layer_shell_v1_layer layer) noexcept {
+            switch (layer) {
+                case ZWLR_LAYER_SHELL_V1_LAYER_BACKGROUND:
+                    return "background";
+                case ZWLR_LAYER_SHELL_V1_LAYER_BOTTOM:
+                    return "bottom";
+                case ZWLR_LAYER_SHELL_V1_LAYER_TOP:
+                    return "top";
+                case ZWLR_LAYER_SHELL_V1_LAYER_OVERLAY:
+                    return "overlay";
+            }
+            return "top";
+        }
+
+        [[nodiscard]] constexpr std::string_view
+        keyboard_interactivity_name(zwlr_layer_surface_v1_keyboard_interactivity mode) noexcept {
+            switch (mode) {
+                case ZWLR_LAYER_SURFACE_V1_KEYBOARD_INTERACTIVITY_NONE:
+                    return "none";
+                case ZWLR_LAYER_SURFACE_V1_KEYBOARD_INTERACTIVITY_EXCLUSIVE:
+                    return "exclusive";
+                case ZWLR_LAYER_SURFACE_V1_KEYBOARD_INTERACTIVITY_ON_DEMAND:
+                    return "on-demand";
+            }
+            return "none";
+        }
+
+        json layer_to_json(const Layer* layer) {
+            const wlr_layer_surface_v1* raw = layer->raw();
+            const wlr_output* out_raw = layer->output().raw();
+            const wlr_surface* surf = layer->surface();
+
+            int x = 0;
+            int y = 0;
+            if (const scene::Tree* tree = layer->scene_tree(); tree && !tree->coords(x, y)) {
+                x = 0;
+                y = 0;
+            }
+            const int width =
+                (surf && surf->current.width > 0) ? surf->current.width : static_cast<int>(raw->current.actual_width);
+            const int height = (surf && surf->current.height > 0) ? surf->current.height
+                                                                  : static_cast<int>(raw->current.actual_height);
+
+            return {
+                {"namespace", raw->_namespace ? raw->_namespace : ""},
+                {"output", out_raw->name ? out_raw->name : ""},
+                {"layer", layer_name(layer->layer())},
+                {"keyboard_interactivity", keyboard_interactivity_name(raw->current.keyboard_interactive)},
+                {"exclusive_zone", layer->exclusive_zone()},
+                {"geometry", {{"x", x}, {"y", y}, {"width", width}, {"height", height}}},
             };
         }
 
@@ -480,6 +534,21 @@ namespace frost::ipc {
                         continue;
                     }
                     list.push_back(window_to_json(win.get(), focused_window));
+                }
+                return make_ok(list);
+            }
+            if (cmd == "layers") {
+                json list = json::array();
+                for (const auto& out : m_compositor.outputs()) {
+                    if (out->is_config_disabled()) {
+                        continue;
+                    }
+                    for (const auto& layer : out->layers()) {
+                        if (!layer->is_mapped()) {
+                            continue;
+                        }
+                        list.push_back(layer_to_json(layer.get()));
+                    }
                 }
                 return make_ok(list);
             }

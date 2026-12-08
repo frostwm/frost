@@ -335,6 +335,33 @@ namespace {
         }
     }
 
+    void print_geometry(const json& obj) {
+        if (const auto it = obj.find("geometry"); it != obj.end() && it->is_object()) {
+            const auto& geo = *it;
+            std::println("  Geometry: {}x{} at {}, {}", get_int(geo, "width").value_or(0),
+                         get_int(geo, "height").value_or(0), get_int(geo, "x").value_or(0),
+                         get_int(geo, "y").value_or(0));
+        }
+    }
+
+    template <typename Printer>
+    void print_list(const json& items, std::string_view empty_msg, Printer print_item) {
+        bool first = true;
+        for (const auto& item : items) {
+            if (!item.is_object()) {
+                continue;
+            }
+            if (!first) {
+                std::println("");
+            }
+            first = false;
+            print_item(item);
+        }
+        if (first) {
+            std::println("{}", empty_msg);
+        }
+    }
+
     void print_window(const json& win) {
         std::string flags;
         if (get_bool(win, "focused")) {
@@ -368,29 +395,18 @@ namespace {
         if (const auto ws = get_int(win, "workspace_id")) {
             std::println("  Workspace: {}", *ws);
         }
-        if (const auto it = win.find("geometry"); it != win.end() && it->is_object()) {
-            const auto& geo = *it;
-            std::println("  Geometry: {}x{} at {}, {}", get_int(geo, "width").value_or(0),
-                         get_int(geo, "height").value_or(0), get_int(geo, "x").value_or(0),
-                         get_int(geo, "y").value_or(0));
-        }
+        print_geometry(win);
     }
 
-    void print_windows(const json& windows) {
-        bool first = true;
-        for (const auto& win : windows) {
-            if (!win.is_object()) {
-                continue;
-            }
-            if (!first) {
-                std::println("");
-            }
-            first = false;
-            print_window(win);
+    void print_layer(const json& layer) {
+        std::println("Layer surface \"{}\"", get_string(layer, "namespace"));
+        std::println("  Output: \"{}\"", get_string(layer, "output"));
+        std::println("  Layer: {}", get_string(layer, "layer", "top"));
+        std::println("  Keyboard interactivity: {}", get_string(layer, "keyboard_interactivity", "none"));
+        if (const auto zone = get_int(layer, "exclusive_zone")) {
+            std::println("  Exclusive zone: {}", *zone);
         }
-        if (first) {
-            std::println("No windows.");
-        }
+        print_geometry(layer);
     }
 
     void print_usage(std::string_view prog) {
@@ -400,6 +416,7 @@ namespace {
         std::println("  outputs      List outputs");
         std::println("  workspaces   List workspaces");
         std::println("  windows      List windows");
+        std::println("  layers       List layers");
         std::println("  pick-window  Pick a window interactively");
         std::println("  version      Show compositor version");
     }
@@ -437,7 +454,8 @@ int main(int argc, char* argv[]) {
         return 1;
     }
 
-    if (*cmd != "outputs" && *cmd != "workspaces" && *cmd != "windows" && *cmd != "pick-window" && *cmd != "version") {
+    if (*cmd != "outputs" && *cmd != "workspaces" && *cmd != "windows" && *cmd != "layers" && *cmd != "pick-window" &&
+        *cmd != "version") {
         std::println(stderr, "frostctl: unknown command '{}'", *cmd);
         print_usage(prog);
         return 1;
@@ -499,22 +517,7 @@ int main(int argc, char* argv[]) {
             std::println(stderr, "frostctl: invalid outputs response");
             return 1;
         }
-        const auto& outputs = response["data"];
-        if (outputs.empty()) {
-            std::println("No outputs.");
-        } else {
-            bool first = true;
-            for (const auto& out : outputs) {
-                if (!out.is_object()) {
-                    continue;
-                }
-                if (!first) {
-                    std::println("");
-                }
-                first = false;
-                print_output(out);
-            }
-        }
+        print_list(response["data"], "No outputs.", print_output);
     } else if (*cmd == "workspaces") {
         if (!response.contains("data") || !response["data"].is_array()) {
             std::println(stderr, "frostctl: invalid workspaces response");
@@ -526,7 +529,13 @@ int main(int argc, char* argv[]) {
             std::println(stderr, "frostctl: invalid windows response");
             return 1;
         }
-        print_windows(response["data"]);
+        print_list(response["data"], "No windows.", print_window);
+    } else if (*cmd == "layers") {
+        if (!response.contains("data") || !response["data"].is_array()) {
+            std::println(stderr, "frostctl: invalid layers response");
+            return 1;
+        }
+        print_list(response["data"], "No layers.", print_layer);
     } else if (*cmd == "pick-window") {
         if (!response.contains("data") || (!response["data"].is_null() && !response["data"].is_object())) {
             std::println(stderr, "frostctl: invalid pick-window response");
