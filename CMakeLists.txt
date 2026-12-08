@@ -74,6 +74,7 @@ add_library(frost_lib STATIC
         src/log.cpp
         src/animation.cpp
         src/ipc/server.cpp
+        src/ipc/commands.cpp
 )
 
 target_include_directories(frost_lib PUBLIC include "${GEN_PROTO_DIR}")

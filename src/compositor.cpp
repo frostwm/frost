@@ -368,10 +368,10 @@ namespace frost {
 
         m_ipc = std::make_unique<ipc::Server>(*this, socket);
         if (m_ipc->is_running()) {
-            setenv("FROST_SOCKET", m_ipc->socket_path().c_str(), 1);
+            setenv(ipc::socket_env, m_ipc->socket_path().c_str(), 1);
             log_info("ready on IPC socket: {}", m_ipc->socket_path().c_str());
         } else {
-            unsetenv("FROST_SOCKET");
+            unsetenv(ipc::socket_env);
         }
 
         return true;
@@ -386,7 +386,7 @@ namespace frost {
                 args.emplace_back("DISPLAY");
             }
             if (m_ipc && m_ipc->is_running()) {
-                args.emplace_back("FROST_SOCKET");
+                args.emplace_back(ipc::socket_env);
             }
             for (const auto& [name, value] : m_config->environment()) {
                 if (value && !std::ranges::contains(args, name)) {
