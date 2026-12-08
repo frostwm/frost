@@ -139,6 +139,7 @@ namespace frost::ipc {
         std::string read_buf;
         std::string write_buf;
         size_t write_offset = 0;
+        bool awaiting_async = false;
 
         Client() = default;
         ~Client() {
@@ -224,6 +225,10 @@ namespace frost::ipc {
     }
 
     Server::~Server() {
+        if (m_pick_client) {
+            m_pick_client = nullptr;
+            m_compositor.cancel_window_pick();
+        }
         m_clients.clear();
         if (m_listen_source) {
             wl_event_source_remove(m_listen_source);
@@ -286,6 +291,13 @@ namespace frost::ipc {
     }
 
     void Server::on_client_event(Client* client, uint32_t mask) {
+        if (client->awaiting_async) {
+            if ((mask & (WL_EVENT_ERROR | WL_EVENT_HANGUP)) != 0) {
+                remove_client(client);
+            }
+            return;
+        }
+
         bool eof = false;
         bool io_error = false;
 
@@ -331,8 +343,10 @@ namespace frost::ipc {
                     if (!line->empty() && line->back() == '\r') {
                         line->remove_suffix(1);
                     }
-                    client->write_buf = handle_request(*line);
-                    client->write_buf.push_back('\n');
+                    if (auto reply = handle_request(client, *line)) {
+                        client->write_buf = std::move(*reply);
+                        client->write_buf.push_back('\n');
+                    }
                     client->read_buf.clear();
                 }
             }
@@ -353,6 +367,12 @@ namespace frost::ipc {
             return;
         }
 
+        if (client->awaiting_async) {
+            if ((mask & WL_EVENT_HANGUP) != 0) {
+                remove_client(client);
+            }
+            return;
+        }
         if (eof || (mask & WL_EVENT_HANGUP) != 0) {
             remove_client(client);
             return;
@@ -361,7 +381,33 @@ namespace frost::ipc {
     }
 
     void Server::remove_client(Client* client) {
+        if (m_pick_client == client) {
+            m_pick_client = nullptr;
+            m_compositor.cancel_window_pick();
+        }
         erase_unique_ptr(m_clients, client);
+    }
+
+    void Server::finish_pick(const Window* window) {
+        Client* client = std::exchange(m_pick_client, nullptr);
+        if (!client) {
+            return;
+        }
+
+        client->awaiting_async = false;
+        if (window && window->is_mapped()) {
+            client->write_buf = make_ok(window_to_json(window, m_compositor.focused_window()));
+        } else {
+            client->write_buf = make_ok(json(nullptr));
+        }
+        client->write_buf.push_back('\n');
+
+        if (!flush_write(client) || client->write_buf.empty()) {
+            remove_client(client);
+            return;
+        }
+        wl_event_source_fd_update(client->fd_source, WL_EVENT_WRITABLE);
+        wl_event_source_timer_update(client->timeout_source, client_timeout_ms);
     }
 
     bool Server::flush_write(Client* client) {
@@ -387,7 +433,7 @@ namespace frost::ipc {
         return true;
     }
 
-    std::string Server::handle_request(std::string_view line) {
+    std::optional<std::string> Server::handle_request(Client* client, std::string_view line) {
         try {
             const json req = json::parse(line);
             if (!req.is_object()) {
@@ -436,6 +482,22 @@ namespace frost::ipc {
                     list.push_back(window_to_json(win.get(), focused_window));
                 }
                 return make_ok(list);
+            }
+            if (cmd == "pick-window") {
+                if (m_pick_client || m_compositor.is_picking_window()) {
+                    return make_error("window pick already in progress");
+                }
+                if (m_compositor.is_session_locked()) {
+                    return make_error("cannot pick window while session is locked");
+                }
+                if (!m_compositor.start_window_pick([this](const Window* window) { finish_pick(window); })) {
+                    return make_error("cannot start window pick");
+                }
+                client->awaiting_async = true;
+                m_pick_client = client;
+                wl_event_source_fd_update(client->fd_source, 0);
+                wl_event_source_timer_update(client->timeout_source, 0);
+                return std::nullopt;
             }
             if (cmd == "version") {
                 return make_ok(json{{"version", FROST_VERSION}});

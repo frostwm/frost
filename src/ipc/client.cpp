@@ -397,10 +397,11 @@ namespace {
         std::println("Usage: {} [-j|--json] [-h|--help] <command>", prog);
         std::println("");
         std::println("Commands:");
-        std::println("  outputs     List outputs");
-        std::println("  workspaces  List workspaces");
-        std::println("  windows     List windows");
-        std::println("  version     Show compositor version");
+        std::println("  outputs      List outputs");
+        std::println("  workspaces   List workspaces");
+        std::println("  windows      List windows");
+        std::println("  pick-window  Pick a window interactively");
+        std::println("  version      Show compositor version");
     }
 
 }
@@ -436,7 +437,7 @@ int main(int argc, char* argv[]) {
         return 1;
     }
 
-    if (*cmd != "outputs" && *cmd != "workspaces" && *cmd != "windows" && *cmd != "version") {
+    if (*cmd != "outputs" && *cmd != "workspaces" && *cmd != "windows" && *cmd != "pick-window" && *cmd != "version") {
         std::println(stderr, "frostctl: unknown command '{}'", *cmd);
         print_usage(prog);
         return 1;
@@ -456,6 +457,11 @@ int main(int argc, char* argv[]) {
     if (!write_all(sock.fd, payload, error)) {
         std::println(stderr, "frostctl: write failed: {}", error);
         return 1;
+    }
+
+    if (*cmd == "pick-window") {
+        constexpr timeval no_timeout{.tv_sec = 0, .tv_usec = 0};
+        setsockopt(sock.fd, SOL_SOCKET, SO_RCVTIMEO, &no_timeout, sizeof(no_timeout));
     }
 
     const auto line = read_line(sock.fd, error);
@@ -521,6 +527,16 @@ int main(int argc, char* argv[]) {
             return 1;
         }
         print_windows(response["data"]);
+    } else if (*cmd == "pick-window") {
+        if (!response.contains("data") || (!response["data"].is_null() && !response["data"].is_object())) {
+            std::println(stderr, "frostctl: invalid pick-window response");
+            return 1;
+        }
+        if (response["data"].is_null()) {
+            std::println("No window picked.");
+        } else {
+            print_window(response["data"]);
+        }
     } else if (*cmd == "version") {
         if (!response.contains("data") || !response["data"].is_object() ||
             get_string(response["data"], "version").empty()) {

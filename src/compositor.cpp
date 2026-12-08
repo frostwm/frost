@@ -730,6 +730,7 @@ namespace frost {
         if (!m_exit_dialog || !m_exit_dialog->show()) {
             return false;
         }
+        cancel_window_pick();
         cancel_workspace_swipe();
         if (m_input) {
             m_input->cursor().cancel_grab();
@@ -752,6 +753,34 @@ namespace frost {
         if (m_exit_dialog) {
             m_exit_dialog->hide(true);
         }
+    }
+
+    bool Compositor::start_window_pick(std::move_only_function<void(const Window*)> callback) {
+        if (!m_input || is_session_locked() || m_window_picker || !callback) {
+            return false;
+        }
+        hide_exit_dialog(true);
+        cancel_workspace_swipe();
+        m_input->cursor().cancel_grab();
+        m_input->cursor().clear_button_grab();
+        m_input->seat().cancel_drag();
+        dismiss_popups();
+        m_window_picker = std::move(callback);
+        m_input->seat().clear_pointer_focus();
+        m_input->cursor().set_xcursor("crosshair");
+        return true;
+    }
+
+    void Compositor::finish_window_pick(const Window* window) {
+        if (!m_window_picker) {
+            return;
+        }
+        auto callback = std::exchange(m_window_picker, nullptr);
+        if (m_input) {
+            m_input->cursor().set_xcursor("default");
+            m_input->cursor().update_focus();
+        }
+        callback(window);
     }
 
     void Compositor::handle_exit_dialog_key(uint32_t modifiers, std::span<const xkb_keysym_t> syms) {

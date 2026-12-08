@@ -107,7 +107,7 @@ namespace frost::input {
     void Seat::on_pointer_focus_change(wlr_seat_pointer_focus_change_event* event) {
         m_input.cursor().clear_button_grab();
         if (event->new_surface == nullptr) {
-            m_input.cursor().set_xcursor("default");
+            m_input.cursor().set_xcursor(m_input.compositor().is_picking_window() ? "crosshair" : "default");
         }
         update_pointer_constraint();
     }

@@ -4,6 +4,7 @@
 
 #include <filesystem>
 #include <memory>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -11,6 +12,7 @@
 namespace frost {
 
     class Compositor;
+    class Window;
 
     namespace ipc {
 
@@ -34,13 +36,15 @@ namespace frost {
             void on_client_event(Client* client, uint32_t mask);
             void remove_client(Client* client);
             bool flush_write(Client* client);
-            [[nodiscard]] std::string handle_request(std::string_view line);
+            void finish_pick(const Window* window);
+            [[nodiscard]] std::optional<std::string> handle_request(Client* client, std::string_view line);
 
             Compositor& m_compositor;
             std::filesystem::path m_socket_path;
             int m_listen_fd = -1;
             wl_event_source* m_listen_source = nullptr;
             std::vector<std::unique_ptr<Client>> m_clients;
+            Client* m_pick_client = nullptr;
         };
 
     }

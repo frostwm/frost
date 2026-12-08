@@ -166,7 +166,7 @@ namespace frost::input {
         wlr_xcursor_manager_load(m_cursor_mgr, 1);
 
         if (m_current_shape) {
-            wlr_cursor_set_xcursor(m_wlr_cursor, m_cursor_mgr, m_current_shape);
+            set_xcursor(m_current_shape);
         } else if (!m_input.seat().focused_pointer_surface()) {
             set_xcursor("default");
         }
@@ -557,6 +557,31 @@ namespace frost::input {
             return;
         }
 
+        if (m_input.compositor().is_picking_window()) {
+            if (event->state == WL_POINTER_BUTTON_STATE_PRESSED) {
+                m_input.seat().notify_activity();
+                if (!std::ranges::contains(m_consumed_buttons, event->button)) {
+                    m_consumed_buttons.push_back(event->button);
+                }
+                const Window* picked = nullptr;
+                if (event->button == btn_left) {
+                    double sx = 0.0;
+                    double sy = 0.0;
+                    Window* win =
+                        m_input.compositor().scene().window_at(m_wlr_cursor->x, m_wlr_cursor->y, nullptr, &sx, &sy);
+                    if (win && win->is_mapped()) {
+                        picked = win;
+                    }
+                }
+                m_input.compositor().finish_window_pick(picked);
+            } else if (m_input.seat().pointer_button_count() > 0) {
+                m_input.seat().notify_button(event->time_msec, event->button, event->state);
+            } else {
+                m_input.seat().notify_activity();
+            }
+            return;
+        }
+
         if (m_input.compositor().is_exit_dialog_open()) {
             if (event->state == WL_POINTER_BUTTON_STATE_PRESSED) {
                 m_input.seat().notify_activity();
@@ -686,6 +711,10 @@ namespace frost::input {
     }
 
     void Cursor::on_axis(wlr_pointer_axis_event* event) {
+        if (m_input.compositor().is_picking_window()) {
+            m_input.seat().notify_activity();
+            return;
+        }
         if (m_input.compositor().is_exit_dialog_open()) {
             m_input.seat().notify_activity();
             m_input.compositor().hide_exit_dialog();
@@ -774,7 +803,7 @@ namespace frost::input {
             return;
         }
 
-        if (m_input.compositor().is_exit_dialog_open()) {
+        if (m_input.compositor().is_exit_dialog_open() || m_input.compositor().is_picking_window()) {
             m_input.seat().clear_pointer_focus();
             return;
         }

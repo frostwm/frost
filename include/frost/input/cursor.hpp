@@ -7,6 +7,7 @@
 #include <memory>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <unordered_map>
 #include <vector>
 
@@ -44,6 +45,10 @@ namespace frost::input {
         }
         void set_xcursor(const char* name) noexcept {
             m_current_shape = (name && *name != '\0') ? name : "default";
+            if (m_cursor_mgr && std::string_view(m_current_shape) != "default" &&
+                !wlr_xcursor_manager_get_xcursor(m_cursor_mgr, m_current_shape, 1)) {
+                m_current_shape = "default";
+            }
             wlr_cursor_set_xcursor(m_wlr_cursor, m_cursor_mgr, m_current_shape);
         }
         void set_surface(wlr_surface* surface, int32_t hotspot_x, int32_t hotspot_y) noexcept {

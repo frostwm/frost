@@ -5,7 +5,7 @@ _frostctl() {
     for ((i = 1; i < COMP_CWORD; i++)); do
         word="${COMP_WORDS[i]}"
         case "${word}" in
-            outputs|workspaces|windows|version)
+            outputs|workspaces|windows|pick-window|version)
                 has_cmd=1
                 break
                 ;;
@@ -18,7 +18,7 @@ _frostctl() {
     fi
 
     if [[ ${has_cmd} -eq 0 ]]; then
-        COMPREPLY=($(compgen -W "outputs workspaces windows version" -- "${cur}"))
+        COMPREPLY=($(compgen -W "outputs workspaces windows pick-window version" -- "${cur}"))
     fi
 }
 

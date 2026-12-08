@@ -10,6 +10,7 @@
 
 #include <cstdint>
 #include <filesystem>
+#include <functional>
 #include <memory>
 #include <optional>
 #include <span>
@@ -101,6 +102,10 @@ namespace frost {
         void hide_config_error(bool immediate = false);
         void sync_config_notification();
         bool step_config_notification(TimePoint now) noexcept;
+        [[nodiscard]] bool is_picking_window() const noexcept { return static_cast<bool>(m_window_picker); }
+        bool start_window_pick(std::move_only_function<void(const Window*)> callback);
+        void finish_window_pick(const Window* window);
+        void cancel_window_pick() { finish_window_pick(nullptr); }
         [[nodiscard]] Output* output_from_lock_surface(wlr_surface* surface) const noexcept {
             return m_lock ? m_lock->output_from_surface(surface) : nullptr;
         }
@@ -212,6 +217,7 @@ namespace frost {
         std::vector<pid_t> m_spawned_pids;
         std::vector<wl_event_source*> m_signal_sources;
         Output* m_swipe_output = nullptr;
+        std::move_only_function<void(const Window*)> m_window_picker;
 
         ListenerGroup m_listeners;
         ListenerGroup m_xwayland_listeners;

@@ -40,6 +40,7 @@ namespace frost {
         } else {
             m_compositor.scene().set_session_lock_active(true);
             m_compositor.scene().update_lock_background(m_compositor.outputs());
+            m_compositor.cancel_window_pick();
             m_compositor.cancel_exit_dialog();
             m_compositor.hide_config_error(true);
             m_compositor.cancel_animations();
