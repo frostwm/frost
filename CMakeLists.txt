@@ -90,6 +90,7 @@ target_link_libraries(frost PRIVATE frost_lib)
 target_compile_options(frost PRIVATE -Wall -Wextra)
 
 add_executable(frostctl src/ipc/client.cpp)
+target_include_directories(frostctl PRIVATE include)
 target_link_libraries(frostctl PRIVATE nlohmann_json::nlohmann_json)
 target_compile_options(frostctl PRIVATE -Wall -Wextra)
 

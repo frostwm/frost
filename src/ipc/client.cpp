@@ -1,5 +1,8 @@
+#include "frost/ipc/protocol.hpp"
+
 #include <nlohmann/json.hpp>
 
+#include <algorithm>
 #include <array>
 #include <cerrno>
 #include <cstdint>
@@ -15,35 +18,23 @@
 #include <sys/socket.h>
 #include <sys/time.h>
 #include <sys/un.h>
-#include <unistd.h>
 #include <utility>
 #include <vector>
 
 namespace {
 
+    using frost::ipc::dump_json;
+    using frost::ipc::is_socket_name;
+    using frost::ipc::key_data;
+    using frost::ipc::key_error;
+    using frost::ipc::key_ok;
+    using frost::ipc::make_request;
+    using frost::ipc::socket_env;
+    using frost::ipc::UniqueFd;
     using nlohmann::json;
 
     constexpr size_t max_response_bytes = size_t{16} * 1024 * 1024;
     constexpr timeval io_timeout{.tv_sec = 5, .tv_usec = 0};
-
-    struct UniqueFd {
-        int fd = -1;
-
-        UniqueFd() = default;
-        explicit UniqueFd(int f) noexcept : fd(f) {}
-        ~UniqueFd() {
-            if (fd >= 0) {
-                close(fd);
-            }
-        }
-
-        UniqueFd(const UniqueFd&) = delete;
-        UniqueFd& operator=(const UniqueFd&) = delete;
-        UniqueFd(UniqueFd&& other) noexcept : fd(std::exchange(other.fd, -1)) {}
-        UniqueFd& operator=(UniqueFd&&) = delete;
-
-        [[nodiscard]] bool valid() const noexcept { return fd >= 0; }
-    };
 
     UniqueFd connect_unix(const std::filesystem::path& path, std::string& error) {
         sockaddr_un addr{};
@@ -58,13 +49,13 @@ namespace {
             return {};
         }
 
-        setsockopt(sock.fd, SOL_SOCKET, SO_RCVTIMEO, &io_timeout, sizeof(io_timeout));
-        setsockopt(sock.fd, SOL_SOCKET, SO_SNDTIMEO, &io_timeout, sizeof(io_timeout));
+        setsockopt(sock.get(), SOL_SOCKET, SO_RCVTIMEO, &io_timeout, sizeof(io_timeout));
+        setsockopt(sock.get(), SOL_SOCKET, SO_SNDTIMEO, &io_timeout, sizeof(io_timeout));
 
         addr.sun_family = AF_UNIX;
         std::memcpy(addr.sun_path, path.native().data(), path.native().size());
 
-        if (connect(sock.fd, reinterpret_cast<const sockaddr*>(&addr), sizeof(addr)) < 0) {
+        if (connect(sock.get(), reinterpret_cast<const sockaddr*>(&addr), sizeof(addr)) < 0) {
             error = std::strerror(errno);
             return {};
         }
@@ -73,13 +64,13 @@ namespace {
     }
 
     UniqueFd resolve_and_connect(std::string& error) {
-        if (const char* env_sock = std::getenv("FROST_SOCKET"); env_sock && *env_sock != '\0') {
+        if (const char* env_sock = std::getenv(socket_env); env_sock && *env_sock != '\0') {
             return connect_unix(std::filesystem::path(env_sock), error);
         }
 
         const char* runtime_dir = std::getenv("XDG_RUNTIME_DIR");
         if (!runtime_dir || *runtime_dir == '\0') {
-            error = "FROST_SOCKET and XDG_RUNTIME_DIR are not set";
+            error = std::format("{} and XDG_RUNTIME_DIR are not set", socket_env);
             return {};
         }
 
@@ -87,7 +78,7 @@ namespace {
         std::error_code ec;
         for (const auto& entry : std::filesystem::directory_iterator(runtime_dir, ec)) {
             const auto name = entry.path().filename().string();
-            if (!name.starts_with("frost.") || !name.ends_with(".sock")) {
+            if (!is_socket_name(name)) {
                 continue;
             }
             if (!std::filesystem::is_socket(entry.status(ec))) {
@@ -101,11 +92,11 @@ namespace {
         }
 
         if (live.empty()) {
-            error = "no running Frost IPC socket found (set FROST_SOCKET)";
+            error = std::format("no running Frost IPC socket found (set {})", socket_env);
             return {};
         }
         if (live.size() > 1) {
-            error = "multiple Frost instances running (set FROST_SOCKET):";
+            error = std::format("multiple Frost instances running (set {}):", socket_env);
             for (const auto& [_, path] : live) {
                 error.append("\n  ");
                 error.append(path.string());
@@ -409,16 +400,94 @@ namespace {
         print_geometry(layer);
     }
 
+    bool format_outputs(const json& data) {
+        if (!data.is_array()) {
+            return false;
+        }
+        print_list(data, "No outputs.", print_output);
+        return true;
+    }
+
+    bool format_workspaces(const json& data) {
+        if (!data.is_array()) {
+            return false;
+        }
+        print_workspaces(data);
+        return true;
+    }
+
+    bool format_windows(const json& data) {
+        if (!data.is_array()) {
+            return false;
+        }
+        print_list(data, "No windows.", print_window);
+        return true;
+    }
+
+    bool format_layers(const json& data) {
+        if (!data.is_array()) {
+            return false;
+        }
+        print_list(data, "No layers.", print_layer);
+        return true;
+    }
+
+    bool format_pick_window(const json& data) {
+        if (!data.is_null() && !data.is_object()) {
+            return false;
+        }
+        if (data.is_null()) {
+            std::println("No window picked.");
+        } else {
+            print_window(data);
+        }
+        return true;
+    }
+
+    bool format_version(const json& data) {
+        if (!data.is_object()) {
+            return false;
+        }
+        const std::string_view version = get_string(data, "version");
+        if (version.empty()) {
+            return false;
+        }
+        std::println("frost {}", version);
+        return true;
+    }
+
+    using FormatFn = bool (*)(const json& data);
+
+    struct CommandSpec {
+        std::string_view name;
+        std::string_view description;
+        bool blocking_wait = false;
+        FormatFn format = nullptr;
+    };
+
+    constexpr std::array commands = {
+        CommandSpec{.name = "outputs", .description = "List outputs", .format = format_outputs},
+        CommandSpec{.name = "workspaces", .description = "List workspaces", .format = format_workspaces},
+        CommandSpec{.name = "windows", .description = "List windows", .format = format_windows},
+        CommandSpec{.name = "layers", .description = "List layers", .format = format_layers},
+        CommandSpec{
+            .name = "pick-window",
+            .description = "Pick a window interactively",
+            .blocking_wait = true,
+            .format = format_pick_window,
+        },
+        CommandSpec{.name = "version", .description = "Show compositor version", .format = format_version},
+    };
+
     void print_usage(std::string_view prog) {
+        constexpr size_t width =
+            std::ranges::max(commands, {}, [](const CommandSpec& s) { return s.name.size(); }).name.size();
         std::println("Usage: {} [-j|--json] [-h|--help] <command>", prog);
         std::println("");
         std::println("Commands:");
-        std::println("  outputs      List outputs");
-        std::println("  workspaces   List workspaces");
-        std::println("  windows      List windows");
-        std::println("  layers       List layers");
-        std::println("  pick-window  Pick a window interactively");
-        std::println("  version      Show compositor version");
+        for (const auto& spec : commands) {
+            std::println("  {}{}{}", spec.name, std::string((width - spec.name.size()) + 2, ' '), spec.description);
+        }
     }
 
 }
@@ -454,8 +523,8 @@ int main(int argc, char* argv[]) {
         return 1;
     }
 
-    if (*cmd != "outputs" && *cmd != "workspaces" && *cmd != "windows" && *cmd != "layers" && *cmd != "pick-window" &&
-        *cmd != "version") {
+    const auto spec_it = std::ranges::find(commands, *cmd, &CommandSpec::name);
+    if (spec_it == commands.end()) {
         std::println(stderr, "frostctl: unknown command '{}'", *cmd);
         print_usage(prog);
         return 1;
@@ -468,21 +537,20 @@ int main(int argc, char* argv[]) {
         return 1;
     }
 
-    const json request{{"cmd", *cmd}};
-    std::string payload = request.dump(-1, ' ', false, json::error_handler_t::replace);
+    std::string payload = make_request(spec_it->name);
     payload.push_back('\n');
 
-    if (!write_all(sock.fd, payload, error)) {
+    if (!write_all(sock.get(), payload, error)) {
         std::println(stderr, "frostctl: write failed: {}", error);
         return 1;
     }
 
-    if (*cmd == "pick-window") {
+    if (spec_it->blocking_wait) {
         constexpr timeval no_timeout{.tv_sec = 0, .tv_usec = 0};
-        setsockopt(sock.fd, SOL_SOCKET, SO_RCVTIMEO, &no_timeout, sizeof(no_timeout));
+        setsockopt(sock.get(), SOL_SOCKET, SO_RCVTIMEO, &no_timeout, sizeof(no_timeout));
     }
 
-    const auto line = read_line(sock.fd, error);
+    const auto line = read_line(sock.get(), error);
     if (!line) {
         std::println(stderr, "frostctl: read failed: {}", error);
         return 1;
@@ -496,63 +564,25 @@ int main(int argc, char* argv[]) {
         return 1;
     }
 
-    if (!response.is_object() || !response.contains("ok") || !response["ok"].is_boolean()) {
+    if (!response.is_object() || !response.contains(key_ok) || !response[key_ok].is_boolean()) {
         std::println(stderr, "frostctl: invalid IPC response");
         return 1;
     }
 
-    if (!response["ok"].get<bool>()) {
-        std::println(stderr, "frostctl: {}", get_string(response, "error", "unknown error"));
+    if (!response[key_ok].get<bool>()) {
+        std::println(stderr, "frostctl: {}", get_string(response, key_error, "unknown error"));
         return 1;
     }
 
     if (json_output) {
-        if (response.contains("data")) {
-            std::println("{}", response["data"].dump(-1, ' ', false, json::error_handler_t::replace));
+        if (response.contains(key_data)) {
+            std::println("{}", dump_json(response[key_data]));
         } else {
-            std::println("{}", response.dump(-1, ' ', false, json::error_handler_t::replace));
+            std::println("{}", dump_json(response));
         }
-    } else if (*cmd == "outputs") {
-        if (!response.contains("data") || !response["data"].is_array()) {
-            std::println(stderr, "frostctl: invalid outputs response");
-            return 1;
-        }
-        print_list(response["data"], "No outputs.", print_output);
-    } else if (*cmd == "workspaces") {
-        if (!response.contains("data") || !response["data"].is_array()) {
-            std::println(stderr, "frostctl: invalid workspaces response");
-            return 1;
-        }
-        print_workspaces(response["data"]);
-    } else if (*cmd == "windows") {
-        if (!response.contains("data") || !response["data"].is_array()) {
-            std::println(stderr, "frostctl: invalid windows response");
-            return 1;
-        }
-        print_list(response["data"], "No windows.", print_window);
-    } else if (*cmd == "layers") {
-        if (!response.contains("data") || !response["data"].is_array()) {
-            std::println(stderr, "frostctl: invalid layers response");
-            return 1;
-        }
-        print_list(response["data"], "No layers.", print_layer);
-    } else if (*cmd == "pick-window") {
-        if (!response.contains("data") || (!response["data"].is_null() && !response["data"].is_object())) {
-            std::println(stderr, "frostctl: invalid pick-window response");
-            return 1;
-        }
-        if (response["data"].is_null()) {
-            std::println("No window picked.");
-        } else {
-            print_window(response["data"]);
-        }
-    } else if (*cmd == "version") {
-        if (!response.contains("data") || !response["data"].is_object() ||
-            get_string(response["data"], "version").empty()) {
-            std::println(stderr, "frostctl: invalid version response");
-            return 1;
-        }
-        std::println("frost {}", get_string(response["data"], "version"));
+    } else if (!response.contains(key_data) || !spec_it->format(response[key_data])) {
+        std::println(stderr, "frostctl: invalid {} response", spec_it->name);
+        return 1;
     }
 
     return 0;
