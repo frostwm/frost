@@ -3,6 +3,7 @@
 #include "frost/log.hpp"
 #include "frost/output.hpp"
 #include "frost/util.hpp"
+#include "frost/window.hpp"
 #include "frost/workspace.hpp"
 
 #include <nlohmann/json.hpp>
@@ -102,6 +103,29 @@ namespace frost::ipc {
                 {"focused", active && output == focused_output},
                 {"urgent", ws->is_urgent()},
                 {"window_count", ws->windows().size()},
+            };
+        }
+
+        json window_to_json(const Window* window, const Window* focused_window) {
+            const Workspace* ws = window->workspace();
+            const Output* out = window->output();
+            const wlr_box box = window->visible_box();
+            const std::optional<pid_t> pid = window->pid();
+
+            return {
+                {"id", window->id()},
+                {"title", window->title()},
+                {"app_id", window->app_id()},
+                {"pid", pid ? json(*pid) : json(nullptr)},
+                {"output", out ? json(out->raw()->name ? out->raw()->name : "") : json(nullptr)},
+                {"workspace_id", ws ? json(ws->id()) : json(nullptr)},
+                {"focused", window == focused_window},
+                {"floating", window->is_floating()},
+                {"maximized", window->is_maximized()},
+                {"fullscreen", window->is_fullscreen()},
+                {"urgent", window->is_urgent()},
+                {"xwayland", window->xwayland_surface() != nullptr},
+                {"geometry", {{"x", box.x}, {"y", box.y}, {"width", box.width}, {"height", box.height}}},
             };
         }
 
@@ -399,6 +423,17 @@ namespace frost::ipc {
                     for (const Workspace* ws : sorted) {
                         list.push_back(workspace_to_json(ws, out.get(), focused_output));
                     }
+                }
+                return make_ok(list);
+            }
+            if (cmd == "windows") {
+                const Window* focused_window = m_compositor.focused_window();
+                json list = json::array();
+                for (const auto& win : m_compositor.windows()) {
+                    if (!win->is_mapped()) {
+                        continue;
+                    }
+                    list.push_back(window_to_json(win.get(), focused_window));
                 }
                 return make_ok(list);
             }

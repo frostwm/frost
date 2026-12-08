@@ -5,9 +5,11 @@
 #include "frost/wlroots.hpp"
 
 #include <array>
+#include <cstdint>
 #include <optional>
 #include <string>
 #include <string_view>
+#include <sys/types.h>
 #include <utility>
 
 namespace frost {
@@ -57,6 +59,10 @@ namespace frost {
             return nullptr;
         }
 
+        [[nodiscard]] uint64_t id() const noexcept { return m_id; }
+        [[nodiscard]] std::string_view title() const noexcept { return m_title; }
+        [[nodiscard]] std::string_view app_id() const noexcept { return m_app_id; }
+        [[nodiscard]] std::optional<pid_t> pid() const noexcept;
         [[nodiscard]] scene::Tree* scene_tree() const noexcept { return m_scene_tree; }
         [[nodiscard]] virtual wlr_surface* surface() const noexcept = 0;
         [[nodiscard]] virtual wlr_xwayland_surface* xwayland_surface() const noexcept { return nullptr; }
@@ -210,6 +216,7 @@ namespace frost {
         int m_border_height = 0;
         int m_assigned_width = 0;
         int m_assigned_height = 0;
+        uint64_t m_id = 0;
         uint32_t m_workspace_id = 1;
         std::string m_title;
         std::string m_app_id;

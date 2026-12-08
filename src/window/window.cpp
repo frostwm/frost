@@ -30,8 +30,8 @@ namespace frost {
 
     Window::Window(Compositor& compositor, const char* title, const char* app_id)
         : m_compositor(compositor), m_animation(*this), m_workspace(initial_workspace(compositor)),
-          m_workspace_id(m_workspace ? m_workspace->id() : 1), m_title(title ? title : ""),
-          m_app_id(app_id ? app_id : "") {}
+          m_id(compositor.next_window_id()), m_workspace_id(m_workspace ? m_workspace->id() : 1),
+          m_title(title ? title : ""), m_app_id(app_id ? app_id : "") {}
 
     Window::~Window() {
         cancel_bell_timer();
@@ -787,6 +787,22 @@ namespace frost {
 
     Output* Window::output() const noexcept {
         return m_workspace ? &m_workspace->output() : nullptr;
+    }
+
+    std::optional<pid_t> Window::pid() const noexcept {
+        if (const auto* xsurf = xwayland_surface()) {
+            return xsurf->pid > 0 ? std::optional<pid_t>(xsurf->pid) : std::nullopt;
+        }
+        if (const wlr_surface* surf = surface(); surf && surf->resource) {
+            if (wl_client* client = wl_resource_get_client(surf->resource)) {
+                pid_t client_pid = 0;
+                wl_client_get_credentials(client, &client_pid, nullptr, nullptr);
+                if (client_pid > 0) {
+                    return client_pid;
+                }
+            }
+        }
+        return std::nullopt;
     }
 
     void Window::set_output(Output* output) noexcept {

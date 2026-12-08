@@ -335,12 +335,71 @@ namespace {
         }
     }
 
+    void print_window(const json& win) {
+        std::string flags;
+        if (get_bool(win, "focused")) {
+            flags.append(" [focused]");
+        }
+        if (get_bool(win, "floating")) {
+            flags.append(" [floating]");
+        }
+        if (get_bool(win, "maximized")) {
+            flags.append(" [maximized]");
+        }
+        if (get_bool(win, "fullscreen")) {
+            flags.append(" [fullscreen]");
+        }
+        if (get_bool(win, "urgent")) {
+            flags.append(" [urgent]");
+        }
+        if (get_bool(win, "xwayland")) {
+            flags.append(" [xwayland]");
+        }
+
+        std::println("Window ID {}{}", get_int(win, "id").value_or(0), flags);
+        std::println("  Title: \"{}\"", get_string(win, "title"));
+        std::println("  App ID: \"{}\"", get_string(win, "app_id"));
+        if (const auto pid = get_int(win, "pid")) {
+            std::println("  PID: {}", *pid);
+        }
+        if (const auto it = win.find("output"); it != win.end() && it->is_string()) {
+            std::println("  Output: \"{}\"", it->get_ref<const std::string&>());
+        }
+        if (const auto ws = get_int(win, "workspace_id")) {
+            std::println("  Workspace: {}", *ws);
+        }
+        if (const auto it = win.find("geometry"); it != win.end() && it->is_object()) {
+            const auto& geo = *it;
+            std::println("  Geometry: {}x{} at {}, {}", get_int(geo, "width").value_or(0),
+                         get_int(geo, "height").value_or(0), get_int(geo, "x").value_or(0),
+                         get_int(geo, "y").value_or(0));
+        }
+    }
+
+    void print_windows(const json& windows) {
+        bool first = true;
+        for (const auto& win : windows) {
+            if (!win.is_object()) {
+                continue;
+            }
+            if (!first) {
+                std::println("");
+            }
+            first = false;
+            print_window(win);
+        }
+        if (first) {
+            std::println("No windows.");
+        }
+    }
+
     void print_usage(std::string_view prog) {
         std::println("Usage: {} [-j|--json] [-h|--help] <command>", prog);
         std::println("");
         std::println("Commands:");
         std::println("  outputs     List outputs");
         std::println("  workspaces  List workspaces");
+        std::println("  windows     List windows");
         std::println("  version     Show compositor version");
     }
 
@@ -377,7 +436,7 @@ int main(int argc, char* argv[]) {
         return 1;
     }
 
-    if (*cmd != "outputs" && *cmd != "workspaces" && *cmd != "version") {
+    if (*cmd != "outputs" && *cmd != "workspaces" && *cmd != "windows" && *cmd != "version") {
         std::println(stderr, "frostctl: unknown command '{}'", *cmd);
         print_usage(prog);
         return 1;
@@ -456,6 +515,12 @@ int main(int argc, char* argv[]) {
             return 1;
         }
         print_workspaces(response["data"]);
+    } else if (*cmd == "windows") {
+        if (!response.contains("data") || !response["data"].is_array()) {
+            std::println(stderr, "frostctl: invalid windows response");
+            return 1;
+        }
+        print_windows(response["data"]);
     } else if (*cmd == "version") {
         if (!response.contains("data") || !response["data"].is_object() ||
             get_string(response["data"], "version").empty()) {

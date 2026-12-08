@@ -4,6 +4,7 @@ local -a _frostctl_commands
 _frostctl_commands=(
     'outputs:List outputs'
     'workspaces:List workspaces'
+    'windows:List windows'
     'version:Show compositor version'
 )
 

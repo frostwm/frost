@@ -8,6 +8,7 @@
 #include "frost/scene.hpp"
 #include "frost/wlroots.hpp"
 
+#include <cstdint>
 #include <filesystem>
 #include <memory>
 #include <optional>
@@ -120,6 +121,7 @@ namespace frost {
         [[nodiscard]] wlr_ext_workspace_manager_v1* workspace_manager() const noexcept { return m_workspace_manager; }
         [[nodiscard]] Window* focused_window() const noexcept;
         [[nodiscard]] std::span<const std::unique_ptr<Window>> windows() const noexcept { return m_windows; }
+        [[nodiscard]] uint64_t next_window_id() noexcept { return m_next_window_id++; }
         [[nodiscard]] std::span<const std::unique_ptr<Popup>> popups() const noexcept { return m_popups; }
         [[nodiscard]] bool is_workspace_swiping() const noexcept { return m_swipe_output != nullptr; }
         [[nodiscard]] uint32_t mod_key() const noexcept { return m_mod_key; }
@@ -193,6 +195,7 @@ namespace frost {
         wlr_tearing_control_manager_v1* m_tearing_control_mgr = nullptr;
         wlr_xwayland* m_xwayland = nullptr;
         uint32_t m_mod_key = WLR_MODIFIER_LOGO;
+        uint64_t m_next_window_id = 1;
 
         std::unique_ptr<Config> m_config;
         std::unique_ptr<output::Manager> m_output_manager;
