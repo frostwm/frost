@@ -252,14 +252,22 @@ namespace frost::ui {
     }
 
     const Buffer* ScaleCache::get(float scale, const TextBoxStyle& style) {
+        if (!m_style || !m_style->matches(style)) {
+            m_buffers.clear();
+            m_style = StyleKey::from(style);
+        }
+
         const int key = scale_key(scale);
         if (const auto it = m_buffers.find(key); it != m_buffers.end()) {
-            return it->second ? &it->second : nullptr;
+            return &it->second;
         }
 
         Buffer entry = render_text_box(style, static_cast<float>(key) / 1000.0f);
+        if (!entry) {
+            return nullptr;
+        }
         const auto [it, _] = m_buffers.emplace(key, std::move(entry));
-        return it->second ? &it->second : nullptr;
+        return &it->second;
     }
 
     const Buffer* ScaleCache::get_or_fallback(float scale, const TextBoxStyle& style) {

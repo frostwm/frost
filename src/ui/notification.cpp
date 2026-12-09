@@ -8,7 +8,6 @@
 #include <format>
 #include <iterator>
 #include <string_view>
-#include <utility>
 
 namespace frost::ui {
 
@@ -204,12 +203,7 @@ namespace frost::ui {
     void ConfigNotification::show(std::span<const ConfigError> errors) {
         cancel_timer();
 
-        std::string next_markup = format_config_error_markup(errors);
-        if (next_markup != m_markup) {
-            m_markup = std::move(next_markup);
-            clear_cache();
-        }
-
+        m_markup = format_config_error_markup(errors);
         m_pending = false;
         if (!rebuild_scene()) {
             reset_hidden();

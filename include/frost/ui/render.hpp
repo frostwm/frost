@@ -3,6 +3,8 @@
 #include "frost/wlroots.hpp"
 
 #include <array>
+#include <optional>
+#include <string>
 #include <string_view>
 #include <unordered_map>
 
@@ -58,9 +60,47 @@ namespace frost::ui {
 
         [[nodiscard]] const Buffer* get(float scale, const TextBoxStyle& style);
         [[nodiscard]] const Buffer* get_or_fallback(float scale, const TextBoxStyle& style);
-        void clear() noexcept { m_buffers.clear(); }
+        void clear() noexcept {
+            m_buffers.clear();
+            m_style.reset();
+        }
 
     private:
+        struct StyleKey {
+            std::string markup;
+            std::string font;
+            int padding = 0;
+            int padding_x = 0;
+            int border_width = 0;
+            std::array<double, 3> bg_color{};
+            std::array<double, 3> fg_color{};
+            std::array<double, 3> border_color{};
+            bool center_align = false;
+
+            [[nodiscard]] bool matches(const TextBoxStyle& style) const noexcept {
+                const std::string_view font_sv = style.font ? std::string_view(style.font) : std::string_view{};
+                return markup == style.markup && font == font_sv && padding == style.padding &&
+                       padding_x == style.padding_x && border_width == style.border_width &&
+                       bg_color == style.bg_color && fg_color == style.fg_color && border_color == style.border_color &&
+                       center_align == style.center_align;
+            }
+
+            [[nodiscard]] static StyleKey from(const TextBoxStyle& style) {
+                return {
+                    .markup = std::string(style.markup),
+                    .font = style.font ? std::string(style.font) : std::string{},
+                    .padding = style.padding,
+                    .padding_x = style.padding_x,
+                    .border_width = style.border_width,
+                    .bg_color = style.bg_color,
+                    .fg_color = style.fg_color,
+                    .border_color = style.border_color,
+                    .center_align = style.center_align,
+                };
+            }
+        };
+
+        std::optional<StyleKey> m_style;
         std::unordered_map<int, Buffer> m_buffers;
     };
 
