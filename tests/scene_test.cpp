@@ -335,6 +335,57 @@ namespace frost {
             EXPECT_EQ(std::get<2>(visited[0]), 34);
         }
 
+        TEST(SceneGraphTest, BufferCloneIntoCopiesVisualPropertiesAndRejectsInvalidInputs) {
+            scene::Tree root(nullptr, nullptr);
+            scene::Tree* dst = root.create_tree();
+
+            scene::Buffer* empty_buf = root.create_buffer(nullptr);
+            EXPECT_EQ(empty_buf->clone_into(dst), nullptr);
+
+            scene::Buffer* src = add_dummy_buffer(root, 120, 80);
+            src->set_source_box({.x = 1.0, .y = 2.0, .width = 60.0, .height = 40.0});
+            src->set_dest_size(240, 160);
+            src->set_transform(WL_OUTPUT_TRANSFORM_90);
+            src->set_filter_mode(WLR_SCALE_FILTER_NEAREST);
+            src->set_opacity(0.6f);
+            src->set_color_encoding(WLR_COLOR_ENCODING_BT709);
+            src->set_color_range(WLR_COLOR_RANGE_FULL);
+            src->set_transfer_function(WLR_COLOR_TRANSFER_FUNCTION_SRGB);
+            const wlr_color_primaries primaries{
+                .red = {.x = 0.64f, .y = 0.33f},
+                .green = {.x = 0.30f, .y = 0.60f},
+                .blue = {.x = 0.15f, .y = 0.06f},
+                .white = {.x = 0.3127f, .y = 0.3290f},
+            };
+            src->set_primaries(primaries);
+            src->set_accepts_input(false);
+
+            EXPECT_EQ(src->clone_into(nullptr), nullptr);
+
+            scene::Buffer* clone = src->clone_into(dst);
+            ASSERT_NE(clone, nullptr);
+            EXPECT_EQ(clone->parent(), dst);
+            EXPECT_EQ(clone->raw_buffer(), src->raw_buffer());
+            EXPECT_DOUBLE_EQ(clone->src_box().x, 1.0);
+            EXPECT_DOUBLE_EQ(clone->src_box().y, 2.0);
+            EXPECT_DOUBLE_EQ(clone->src_box().width, 60.0);
+            EXPECT_DOUBLE_EQ(clone->src_box().height, 40.0);
+            EXPECT_EQ(clone->effective_width(), 240);
+            EXPECT_EQ(clone->effective_height(), 160);
+            EXPECT_EQ(clone->transform(), WL_OUTPUT_TRANSFORM_90);
+            EXPECT_EQ(clone->filter_mode(), WLR_SCALE_FILTER_NEAREST);
+            EXPECT_FLOAT_EQ(clone->opacity(), 0.6f);
+            EXPECT_EQ(clone->color_encoding(), WLR_COLOR_ENCODING_BT709);
+            EXPECT_EQ(clone->color_range(), WLR_COLOR_RANGE_FULL);
+            EXPECT_EQ(clone->transfer_function(), WLR_COLOR_TRANSFER_FUNCTION_SRGB);
+            const auto& cloned_primaries = clone->primaries();
+            if (!cloned_primaries) {
+                FAIL() << "expected cloned primaries to be set";
+            }
+            EXPECT_FLOAT_EQ(cloned_primaries->red.x, 0.64f);
+            EXPECT_FALSE(clone->accepts_input());
+        }
+
         TEST(BorderTest, UpdatePositionsClipsPremultipliesAndRaisesToTop) {
             scene::Tree root(nullptr, nullptr);
             scene::Rect* content = root.create_rect(200, 100, k_opaque);

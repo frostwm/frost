@@ -149,6 +149,62 @@ namespace frost {
             EXPECT_DOUBLE_EQ(spring.velocity(), 0.0);
         }
 
+        TEST(WindowAnimationTest, StepsOpenAndMoveSpringsToTargetAndSnaps) {
+            WindowAnimation anim;
+            const TimePoint t0{};
+
+            EXPECT_FALSE(anim.is_active());
+            EXPECT_DOUBLE_EQ(anim.open_progress(), 1.0);
+
+            anim.start_open(t0);
+            EXPECT_TRUE(anim.is_opening());
+            EXPECT_TRUE(anim.is_active());
+            EXPECT_DOUBLE_EQ(anim.open_progress(), 0.0);
+
+            TimePoint now = t0;
+            for (int i = 0; i < 120 && anim.is_opening(); ++i) {
+                now += std::chrono::milliseconds(16);
+                const auto res = anim.step(now, 1.0);
+                EXPECT_TRUE(res.opening_changed);
+            }
+            EXPECT_FALSE(anim.is_opening());
+            EXPECT_FALSE(anim.is_active());
+            EXPECT_DOUBLE_EQ(anim.open_progress(), 1.0);
+
+            anim.set_base(0, 0);
+            anim.set_target(100, -50);
+            EXPECT_TRUE(anim.update_move(now));
+            EXPECT_TRUE(anim.is_moving());
+            EXPECT_FALSE(anim.update_move(now));
+
+            now += std::chrono::milliseconds(16);
+            const auto mid = anim.step(now, 1.0);
+            EXPECT_TRUE(mid.active);
+            EXPECT_FALSE(mid.opening_changed);
+            EXPECT_GT(anim.base_x(), 0);
+            EXPECT_LT(anim.base_y(), 0);
+
+            anim.set_target(200, 40);
+            EXPECT_FALSE(anim.update_move(now));
+            for (int i = 0; i < 180 && anim.is_moving(); ++i) {
+                now += std::chrono::milliseconds(16);
+                static_cast<void>(anim.step(now, 1.0));
+            }
+            EXPECT_FALSE(anim.is_moving());
+            EXPECT_EQ(anim.base_x(), 200);
+            EXPECT_EQ(anim.base_y(), 40);
+
+            anim.start_open(now);
+            anim.set_target(320, 80);
+            EXPECT_TRUE(anim.update_move(now));
+            EXPECT_TRUE(anim.snap());
+            EXPECT_FALSE(anim.is_active());
+            EXPECT_EQ(anim.base_x(), 320);
+            EXPECT_EQ(anim.base_y(), 80);
+            EXPECT_DOUBLE_EQ(anim.open_progress(), 1.0);
+            EXPECT_FALSE(anim.snap());
+        }
+
     }
 
 }
