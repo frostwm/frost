@@ -135,10 +135,7 @@ namespace frost {
             m_compositor.update_cursor_focus();
         }
 
-        if (m_compositor.step_exit_dialog(now)) {
-            wlr_output_schedule_frame(m_wlr_output);
-        }
-        if (m_compositor.step_config_notification(now)) {
+        if (m_compositor.step_overlays(now)) {
             wlr_output_schedule_frame(m_wlr_output);
         }
 

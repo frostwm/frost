@@ -707,20 +707,24 @@ namespace frost {
             out->animation().cancel();
             out->active_workspace().snap_animations();
         }
-        if (m_exit_dialog) {
-            m_exit_dialog->snap();
+        for (ui::AnimatedOverlay* overlay : overlays()) {
+            if (overlay) {
+                overlay->snap();
+            }
         }
-        if (m_config_notification) {
-            m_config_notification->snap();
-        }
+    }
+
+    std::array<ui::AnimatedOverlay*, 2> Compositor::overlays() const noexcept {
+        return {m_exit_dialog.get(), m_config_notification.get()};
     }
 
     bool Compositor::is_exit_dialog_open() const noexcept {
         return m_exit_dialog && m_exit_dialog->is_open();
     }
 
-    bool Compositor::is_exit_dialog_visible() const noexcept {
-        return m_exit_dialog && m_exit_dialog->is_visible();
+    bool Compositor::has_visible_overlay() const noexcept {
+        return std::ranges::any_of(overlays(),
+                                   [](const ui::AnimatedOverlay* overlay) { return overlay && overlay->is_visible(); });
     }
 
     bool Compositor::show_exit_dialog() {
@@ -840,18 +844,6 @@ namespace frost {
         return is_picking_window();
     }
 
-    bool Compositor::sync_exit_dialog() {
-        return m_exit_dialog && m_exit_dialog->sync();
-    }
-
-    bool Compositor::step_exit_dialog(TimePoint now) noexcept {
-        return m_exit_dialog && m_exit_dialog->step(now);
-    }
-
-    bool Compositor::is_config_notification_visible() const noexcept {
-        return m_config_notification && m_config_notification->is_visible();
-    }
-
     void Compositor::show_config_error() {
         if (is_session_locked() || !m_config_notification || !m_config) {
             return;
@@ -865,14 +857,24 @@ namespace frost {
         }
     }
 
-    void Compositor::sync_config_notification() {
-        if (m_config_notification) {
-            m_config_notification->sync();
+    bool Compositor::sync_overlays() {
+        bool needs_refocus = false;
+        for (ui::AnimatedOverlay* overlay : overlays()) {
+            if (overlay && overlay->sync()) {
+                needs_refocus = true;
+            }
         }
+        return needs_refocus;
     }
 
-    bool Compositor::step_config_notification(TimePoint now) noexcept {
-        return m_config_notification && m_config_notification->step(now);
+    bool Compositor::step_overlays(TimePoint now) noexcept {
+        bool animating = false;
+        for (ui::AnimatedOverlay* overlay : overlays()) {
+            if (overlay && overlay->step(now)) {
+                animating = true;
+            }
+        }
+        return animating;
     }
 
     void Compositor::on_animation_finished() {
@@ -1073,7 +1075,7 @@ namespace frost {
     }
 
     bool Compositor::allows_tearing(const Output* output) const noexcept {
-        if (!output || is_locked() || is_exit_dialog_visible() || is_config_notification_visible()) {
+        if (!output || is_locked() || has_visible_overlay()) {
             return false;
         }
 

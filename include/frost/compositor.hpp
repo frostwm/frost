@@ -8,6 +8,7 @@
 #include "frost/scene.hpp"
 #include "frost/wlroots.hpp"
 
+#include <array>
 #include <cstdint>
 #include <filesystem>
 #include <functional>
@@ -28,6 +29,7 @@ namespace frost {
     }
 
     namespace ui {
+        class AnimatedOverlay;
         class ConfigNotification;
         class ExitDialog;
     }
@@ -98,19 +100,16 @@ namespace frost {
         [[nodiscard]] Layer* exclusive_layer() const noexcept;
         [[nodiscard]] bool is_session_locked() const noexcept { return m_lock && m_lock->is_locked(); }
         [[nodiscard]] bool is_exit_dialog_open() const noexcept;
-        [[nodiscard]] bool is_exit_dialog_visible() const noexcept;
+        [[nodiscard]] bool has_visible_overlay() const noexcept;
         [[nodiscard]] bool is_locked() const noexcept {
             return is_session_locked() || is_exit_dialog_open() || exclusive_layer() != nullptr;
         }
         bool show_exit_dialog();
         void hide_exit_dialog(bool immediate = false);
-        bool sync_exit_dialog();
-        bool step_exit_dialog(TimePoint now) noexcept;
-        [[nodiscard]] bool is_config_notification_visible() const noexcept;
         void show_config_error();
         void hide_config_error(bool immediate = false);
-        void sync_config_notification();
-        bool step_config_notification(TimePoint now) noexcept;
+        bool sync_overlays();
+        bool step_overlays(TimePoint now) noexcept;
         [[nodiscard]] bool is_picking_window() const noexcept { return static_cast<bool>(m_window_picker); }
         bool start_window_pick(std::move_only_function<void(const Window*)> callback);
         void finish_window_pick(const Window* window);
@@ -207,6 +206,7 @@ namespace frost {
         void on_workspace_commit(wlr_ext_workspace_v1_commit_event* event);
         void execute_action(const Action& action);
         void spawn(const action::Spawn& action);
+        [[nodiscard]] std::array<ui::AnimatedOverlay*, 2> overlays() const noexcept;
         bool try_switch_vt(xkb_keysym_t sym);
 
         wl_display* m_display = nullptr;
