@@ -452,39 +452,12 @@ namespace frost::scene {
 
     }
 
-    void SceneOutput::handle_output_destroy(wl_listener* listener, void* /*data*/) {
-        auto* hook = wl_container_of(listener, static_cast<SignalHook*>(nullptr), listener);
-        hook->unlink();
-        if (auto* self = static_cast<SceneOutput*>(hook->owner)) {
-            self->on_output_destroy();
-        }
-    }
-
-    void SceneOutput::handle_layout_destroy(wl_listener* listener, void* /*data*/) {
-        auto* hook = wl_container_of(listener, static_cast<SignalHook*>(nullptr), listener);
-        hook->unlink();
-        if (auto* self = static_cast<SceneOutput*>(hook->owner)) {
-            self->m_layout_output = nullptr;
-        }
-    }
-
-    void SceneOutput::handle_feedback_surface_destroy(wl_listener* listener, void* /*data*/) {
-        auto* hook = wl_container_of(listener, static_cast<SignalHook*>(nullptr), listener);
-        hook->unlink();
-        if (auto* self = static_cast<SceneOutput*>(hook->owner)) {
-            self->m_scanout_feedback_surface = nullptr;
-            self->m_scanout_feedback_debounce = 0;
-        }
-    }
-
     SceneOutput::SceneOutput(Scene& scene, wlr_output* output) : m_scene(scene), m_output(output) {
         wlr_damage_ring_init(&m_damage_ring);
         m_listeners.listen(&output->events.commit, this, &SceneOutput::on_output_commit);
         m_listeners.listen(&output->events.damage, this, &SceneOutput::on_output_damage);
         m_listeners.listen(&output->events.needs_frame, this, &SceneOutput::on_output_needs_frame);
-        m_output_destroy_hook.owner = this;
-        m_output_destroy_hook.listener.notify = &SceneOutput::handle_output_destroy;
-        wl_signal_add(&output->events.destroy, &m_output_destroy_hook.listener);
+        m_output_destroy.connect_once(&output->events.destroy, this, &SceneOutput::on_output_destroy);
 
         if (output->backend && output->backend->features.timeline && output->renderer &&
             output->renderer->features.timeline) {
@@ -509,9 +482,9 @@ namespace frost::scene {
         note_scanout_candidate(nullptr);
         clear_sw_gamma_transform();
         destroy_timelines();
-        m_feedback_destroy_hook.unlink();
-        m_layout_destroy_hook.unlink();
-        m_output_destroy_hook.unlink();
+        m_feedback_destroy.reset();
+        m_layout_destroy.reset();
+        m_output_destroy.reset();
         m_listeners.clear();
         if (m_output && m_scene.root()) {
             notify_leaves_for_disabled(m_scene.root(), m_output);
@@ -565,7 +538,7 @@ namespace frost::scene {
         if (m_scanout_feedback_surface && dmabuf) {
             wlr_linux_dmabuf_v1_set_surface_feedback(dmabuf, m_scanout_feedback_surface, nullptr);
         }
-        m_feedback_destroy_hook.unlink();
+        m_feedback_destroy.reset();
         m_scanout_feedback_surface = nullptr;
 
         if (!surface || !dmabuf || !m_output || !m_output->renderer || !m_output->backend ||
@@ -582,22 +555,22 @@ namespace frost::scene {
         if (wlr_linux_dmabuf_feedback_v1_init_with_options(&feedback, &opts)) {
             if (wlr_linux_dmabuf_v1_set_surface_feedback(dmabuf, surface, &feedback)) {
                 m_scanout_feedback_surface = surface;
-                m_feedback_destroy_hook.owner = this;
-                m_feedback_destroy_hook.listener.notify = &SceneOutput::handle_feedback_surface_destroy;
-                wl_signal_add(&surface->events.destroy, &m_feedback_destroy_hook.listener);
+                m_feedback_destroy.connect_once(&surface->events.destroy, [this](void*) {
+                    m_scanout_feedback_surface = nullptr;
+                    m_scanout_feedback_debounce = 0;
+                });
             }
             wlr_linux_dmabuf_feedback_v1_finish(&feedback);
         }
     }
 
     void SceneOutput::set_layout_output(wlr_output_layout_output* layout_output) noexcept {
-        m_layout_destroy_hook.unlink();
+        m_layout_destroy.reset();
         m_layout_output = layout_output;
         if (m_layout_output) {
             set_position(m_layout_output->x, m_layout_output->y);
-            m_layout_destroy_hook.owner = this;
-            m_layout_destroy_hook.listener.notify = &SceneOutput::handle_layout_destroy;
-            wl_signal_add(&m_layout_output->events.destroy, &m_layout_destroy_hook.listener);
+            m_layout_destroy.connect_once(&m_layout_output->events.destroy,
+                                          [this](void*) { m_layout_output = nullptr; });
         }
     }
 

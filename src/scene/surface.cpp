@@ -20,10 +20,7 @@ namespace frost::scene {
                 m_listeners.listen(&surface->events.map, this, &SurfaceAttachment::on_map);
                 m_listeners.listen(&surface->events.unmap, this, &SurfaceAttachment::on_unmap);
                 m_listeners.listen(&surface->events.new_subsurface, this, &SurfaceAttachment::on_new_subsurface);
-
-                m_destroy_hook.owner = this;
-                m_destroy_hook.listener.notify = &SurfaceAttachment::handle_surface_destroy;
-                wl_signal_add(&surface->events.destroy, &m_destroy_hook.listener);
+                m_destroy.connect_once(&surface->events.destroy, this, &SurfaceAttachment::on_destroy);
 
                 wlr_subsurface* sub = nullptr;
                 wl_list_for_each(sub, &surface->current.subsurfaces_below, current.link) {
@@ -37,7 +34,7 @@ namespace frost::scene {
             }
 
             ~SurfaceAttachment() override {
-                m_destroy_hook.unlink();
+                m_destroy.reset();
                 m_listeners.clear();
                 m_subs.clear();
                 if (m_buffer) {
@@ -47,39 +44,13 @@ namespace frost::scene {
 
             SurfaceAttachment(const SurfaceAttachment&) = delete;
             SurfaceAttachment& operator=(const SurfaceAttachment&) = delete;
-            SurfaceAttachment(SurfaceAttachment&&) = delete;
-            SurfaceAttachment& operator=(SurfaceAttachment&&) = delete;
 
         private:
             struct SubEntry {
-                SurfaceAttachment* owner = nullptr;
                 wlr_subsurface* sub = nullptr;
                 Tree* tree = nullptr;
-                SignalHook destroy_hook{};
-
-                SubEntry() = default;
-                ~SubEntry() { destroy_hook.unlink(); }
-                SubEntry(const SubEntry&) = delete;
-                SubEntry& operator=(const SubEntry&) = delete;
-                SubEntry(SubEntry&&) = delete;
-                SubEntry& operator=(SubEntry&&) = delete;
+                WlListener destroy_listener;
             };
-
-            static void handle_subsurface_destroy(wl_listener* listener, void* /*data*/) {
-                auto* hook = wl_container_of(listener, static_cast<SignalHook*>(nullptr), listener);
-                hook->unlink();
-                if (auto* entry = static_cast<SubEntry*>(hook->owner); entry && entry->owner) {
-                    entry->owner->remove_subsurface(entry->sub);
-                }
-            }
-
-            static void handle_surface_destroy(wl_listener* listener, void* /*data*/) {
-                auto* hook = wl_container_of(listener, static_cast<SignalHook*>(nullptr), listener);
-                hook->unlink();
-                if (auto* self = static_cast<SurfaceAttachment*>(hook->owner)) {
-                    self->on_destroy();
-                }
-            }
 
             void add_subsurface(wlr_subsurface* sub) {
                 if (!sub || !sub->surface) {
@@ -94,12 +65,10 @@ namespace frost::scene {
                 }
                 sub_tree->set_position(sub->current.x, sub->current.y);
                 auto entry = std::make_unique<SubEntry>();
-                entry->owner = this;
                 entry->sub = sub;
                 entry->tree = sub_tree;
-                entry->destroy_hook.owner = entry.get();
-                entry->destroy_hook.listener.notify = &SurfaceAttachment::handle_subsurface_destroy;
-                wl_signal_add(&sub->events.destroy, &entry->destroy_hook.listener);
+                entry->destroy_listener.connect_once(&sub->events.destroy,
+                                                     [this, sub](void*) { remove_subsurface(sub); });
                 m_subs.push_back(std::move(entry));
             }
 
@@ -243,7 +212,7 @@ namespace frost::scene {
             Buffer* m_buffer = nullptr;
             std::vector<std::unique_ptr<SubEntry>> m_subs;
             ListenerGroup m_listeners;
-            SignalHook m_destroy_hook{};
+            WlListener m_destroy;
         };
 
         class XdgSurfaceAttachment final : public TreeAttachment {
@@ -251,31 +220,11 @@ namespace frost::scene {
             XdgSurfaceAttachment(Tree* outer_tree, Tree* surface_tree, wlr_xdg_surface* xdg_surface)
                 : m_outer(outer_tree), m_surface_tree(surface_tree), m_xdg_surface(xdg_surface) {
                 m_listeners.listen(&xdg_surface->surface->events.commit, this, &XdgSurfaceAttachment::on_commit);
-                m_destroy_hook.owner = this;
-                m_destroy_hook.listener.notify = &XdgSurfaceAttachment::handle_destroy;
-                wl_signal_add(&xdg_surface->events.destroy, &m_destroy_hook.listener);
+                m_destroy.connect_once(&xdg_surface->events.destroy, this, &XdgSurfaceAttachment::on_destroy);
                 sync_geometry();
             }
 
-            ~XdgSurfaceAttachment() override {
-                m_destroy_hook.unlink();
-                m_listeners.clear();
-            }
-
-            XdgSurfaceAttachment(const XdgSurfaceAttachment&) = delete;
-            XdgSurfaceAttachment& operator=(const XdgSurfaceAttachment&) = delete;
-            XdgSurfaceAttachment(XdgSurfaceAttachment&&) = delete;
-            XdgSurfaceAttachment& operator=(XdgSurfaceAttachment&&) = delete;
-
         private:
-            static void handle_destroy(wl_listener* listener, void* /*data*/) {
-                auto* hook = wl_container_of(listener, static_cast<SignalHook*>(nullptr), listener);
-                hook->unlink();
-                if (auto* self = static_cast<XdgSurfaceAttachment*>(hook->owner)) {
-                    self->on_destroy();
-                }
-            }
-
             void sync_geometry() {
                 if (!m_xdg_surface || !m_outer || !m_surface_tree) {
                     return;
@@ -304,7 +253,7 @@ namespace frost::scene {
             Tree* m_surface_tree = nullptr;
             wlr_xdg_surface* m_xdg_surface = nullptr;
             ListenerGroup m_listeners;
-            SignalHook m_destroy_hook{};
+            WlListener m_destroy;
         };
 
         class DragIconAttachment final : public TreeAttachment {
@@ -312,31 +261,11 @@ namespace frost::scene {
             DragIconAttachment(Tree* outer_tree, Tree* surface_tree, wlr_drag_icon* icon)
                 : m_outer(outer_tree), m_surface_tree(surface_tree), m_icon(icon) {
                 m_listeners.listen(&icon->surface->events.commit, this, &DragIconAttachment::on_commit);
-                m_destroy_hook.owner = this;
-                m_destroy_hook.listener.notify = &DragIconAttachment::handle_destroy;
-                wl_signal_add(&icon->events.destroy, &m_destroy_hook.listener);
+                m_destroy.connect_once(&icon->events.destroy, this, &DragIconAttachment::on_destroy);
                 on_commit();
             }
 
-            ~DragIconAttachment() override {
-                m_destroy_hook.unlink();
-                m_listeners.clear();
-            }
-
-            DragIconAttachment(const DragIconAttachment&) = delete;
-            DragIconAttachment& operator=(const DragIconAttachment&) = delete;
-            DragIconAttachment(DragIconAttachment&&) = delete;
-            DragIconAttachment& operator=(DragIconAttachment&&) = delete;
-
         private:
-            static void handle_destroy(wl_listener* listener, void* /*data*/) {
-                auto* hook = wl_container_of(listener, static_cast<SignalHook*>(nullptr), listener);
-                hook->unlink();
-                if (auto* self = static_cast<DragIconAttachment*>(hook->owner)) {
-                    self->on_destroy();
-                }
-            }
-
             void on_commit() {
                 if (m_icon && m_icon->surface && m_surface_tree) {
                     m_offset_x += m_icon->surface->current.dx;
@@ -362,7 +291,7 @@ namespace frost::scene {
             int m_offset_x = 0;
             int m_offset_y = 0;
             ListenerGroup m_listeners;
-            SignalHook m_destroy_hook{};
+            WlListener m_destroy;
         };
 
     }
@@ -399,28 +328,17 @@ namespace frost::scene {
         return outer;
     }
 
-    void LayerSurface::handle_tree_destroy(wl_listener* listener, void* /*data*/) {
-        auto* hook = wl_container_of(listener, static_cast<SignalHook*>(nullptr), listener);
-        hook->unlink();
-        if (auto* self = static_cast<LayerSurface*>(hook->owner)) {
-            self->m_tree = nullptr;
-        }
-    }
-
     LayerSurface::LayerSurface(Tree* parent, wlr_layer_surface_v1* layer_surface)
         : m_layer_surface(layer_surface), m_tree(create_subsurface_tree(parent, layer_surface->surface)) {
         if (m_tree) {
-            m_tree_destroy_hook.owner = this;
-            m_tree_destroy_hook.listener.notify = &LayerSurface::handle_tree_destroy;
-            wl_signal_add(m_tree->destroy_signal(), &m_tree_destroy_hook.listener);
+            m_tree_destroy.connect_once(m_tree->destroy_signal(), [this](void*) { m_tree = nullptr; });
         }
     }
 
     LayerSurface::~LayerSurface() {
-        m_tree_destroy_hook.unlink();
+        m_tree_destroy.reset();
         if (m_tree) {
             m_tree->destroy();
-            m_tree = nullptr;
         }
     }
 

@@ -230,14 +230,8 @@ namespace frost {
             child->set_attachment(std::make_unique<TrackingAttachment>(destroyed_attachments));
             static_cast<void>(child->create_rect(20, 20, k_opaque));
 
-            scene::SignalHook hook{};
-            hook.owner = &destroy_signal_count;
-            hook.listener.notify = [](wl_listener* listener, void*) {
-                auto* h = reinterpret_cast<scene::SignalHook*>(listener);
-                ++(*static_cast<int*>(h->owner));
-                h->unlink();
-            };
-            wl_signal_add(child->destroy_signal(), &hook.listener);
+            WlListener destroy_listener;
+            destroy_listener.connect_once(child->destroy_signal(), [&](void*) { ++destroy_signal_count; });
 
             child->set_attachment(std::make_unique<TrackingAttachment>(destroyed_attachments));
             EXPECT_EQ(destroyed_attachments, 1);

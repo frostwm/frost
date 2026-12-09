@@ -21,19 +21,6 @@ namespace frost::scene {
     class Buffer;
     class SceneOutput;
 
-    struct SignalHook {
-        wl_listener listener{};
-        void* owner = nullptr;
-
-        void unlink() noexcept {
-            if (listener.link.prev != nullptr) {
-                wl_list_remove(&listener.link);
-                listener.link.prev = nullptr;
-                listener.link.next = nullptr;
-            }
-        }
-    };
-
     struct RoundClip {
         wlr_box box{};
         float radius = 0.0f;
@@ -287,13 +274,11 @@ namespace frost::scene {
         void configure(const wlr_box& full_area, wlr_box& usable_area) noexcept;
 
     private:
-        static void handle_tree_destroy(wl_listener* listener, void* data);
-
         wlr_layer_surface_v1* m_layer_surface = nullptr;
         Tree* m_tree = nullptr;
         uint32_t m_configured_width = 0;
         uint32_t m_configured_height = 0;
-        SignalHook m_tree_destroy_hook{};
+        WlListener m_tree_destroy;
     };
 
     class SceneOutput {
@@ -316,10 +301,6 @@ namespace frost::scene {
         void send_frame_done(const timespec* when) noexcept;
 
     private:
-        static void handle_output_destroy(wl_listener* listener, void* data);
-        static void handle_layout_destroy(wl_listener* listener, void* data);
-        static void handle_feedback_surface_destroy(wl_listener* listener, void* data);
-
         void on_output_commit(const wlr_output_event_commit* event);
         void on_output_damage(const wlr_output_event_damage* event);
         void on_output_needs_frame();
@@ -350,9 +331,9 @@ namespace frost::scene {
         uint64_t m_pending_out_point = 0;
 
         ListenerGroup m_listeners;
-        SignalHook m_output_destroy_hook{};
-        SignalHook m_layout_destroy_hook{};
-        SignalHook m_feedback_destroy_hook{};
+        WlListener m_output_destroy;
+        WlListener m_layout_destroy;
+        WlListener m_feedback_destroy;
     };
 
     [[nodiscard]] inline bool intersect_clip_box(const std::optional<wlr_box>& outer, const wlr_box& local, int ox,
