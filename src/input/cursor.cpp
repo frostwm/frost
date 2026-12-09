@@ -4,6 +4,7 @@
 #include "frost/input/grab.hpp"
 #include "frost/layer.hpp"
 #include "frost/output.hpp"
+#include "frost/popup.hpp"
 #include "frost/util.hpp"
 #include "frost/window.hpp"
 #include "frost/workspace.hpp"
@@ -498,12 +499,10 @@ namespace frost::input {
                 if (auto* layer = Layer::try_from(root_popup_parent(surface)); layer && layer->is_focusable()) {
                     m_input.compositor().set_focused_output(&layer->output());
                     m_input.compositor().focus_surface(layer->surface());
-                } else if (auto* xsurf = wlr_xwayland_surface_try_from_wlr_surface(surface);
-                           xsurf && xsurf->override_redirect &&
-                           wlr_xwayland_surface_override_redirect_wants_focus(xsurf)) {
+                } else if (auto* popup = m_input.compositor().find_popup(surface); popup && popup->wants_focus()) {
                     m_input.compositor().set_focused_output(
                         m_input.compositor().output_at(m_wlr_cursor->x, m_wlr_cursor->y));
-                    wlr_xwayland_surface_activate(xsurf, true);
+                    popup->set_activated(true);
                     m_input.compositor().focus_surface(surface);
                 } else {
                     m_input.compositor().focus_window(m_input.compositor().focused_window());

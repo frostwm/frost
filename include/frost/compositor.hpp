@@ -23,6 +23,10 @@ namespace frost {
         class Server;
     }
 
+    namespace popup {
+        class XWayland;
+    }
+
     namespace ui {
         class ConfigNotification;
         class ExitDialog;
@@ -141,6 +145,7 @@ namespace frost {
         [[nodiscard]] std::span<const std::unique_ptr<Window>> windows() const noexcept { return m_windows; }
         [[nodiscard]] uint64_t next_window_id() noexcept { return m_next_window_id++; }
         [[nodiscard]] std::span<const std::unique_ptr<Popup>> popups() const noexcept { return m_popups; }
+        [[nodiscard]] Popup* find_popup(const wlr_surface* surface) const noexcept;
         [[nodiscard]] bool is_workspace_swiping() const noexcept { return m_swipe_output != nullptr; }
         [[nodiscard]] uint32_t mod_key() const noexcept { return m_mod_key; }
 
@@ -163,7 +168,7 @@ namespace frost {
         void on_layer_mapped(Layer& layer);
         void focus_layer(Layer* layer);
         void dismiss_popups(scene::Tree* root = nullptr, scene::Tree* except_root = nullptr);
-        void update_popup_positions() noexcept;
+        void update_popup_positions(scene::Tree* root = nullptr) noexcept;
         void update_cursor_focus() noexcept;
 
         // Collection management
@@ -175,7 +180,7 @@ namespace frost {
         void create_popup(wlr_xwayland_surface* xsurface);
         void remove_popup(Popup* popup);
         void recreate_as_popup(Window* window);
-        void recreate_as_window(Popup* popup);
+        void recreate_as_window(popup::XWayland* popup);
         void remove_output(Output* output) {
             if (m_output_manager) {
                 m_output_manager->remove(output);

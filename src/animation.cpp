@@ -2,7 +2,6 @@
 #include "frost/compositor.hpp"
 #include "frost/config.hpp"
 #include "frost/output.hpp"
-#include "frost/popup.hpp"
 #include "frost/window.hpp"
 #include "frost/workspace.hpp"
 
@@ -479,11 +478,7 @@ namespace frost {
             return;
         }
         tree->set_position(render_x, render_y);
-        for (const auto& popup : m_window.m_compositor.popups()) {
-            if (popup->root_tree() == tree) {
-                popup->update_position();
-            }
-        }
+        m_window.m_compositor.update_popup_positions(tree);
     }
 
     bool WindowAnimation::can_animate() const noexcept {

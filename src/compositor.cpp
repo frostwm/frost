@@ -595,8 +595,8 @@ namespace frost {
             if (prev_root != new_root) {
                 if (Window* prev_window = Window::try_from(prev_root)) {
                     prev_window->set_activated(false);
-                } else if (auto* prev_xsurface = wlr_xwayland_surface_try_from_wlr_surface(prev_root)) {
-                    wlr_xwayland_surface_activate(prev_xsurface, false);
+                } else if (Popup* prev_popup = find_popup(prev_root)) {
+                    prev_popup->set_activated(false);
                 }
             }
         }
@@ -1123,14 +1123,14 @@ namespace frost {
             wlr_surface* root = root_popup_parent(focused);
             if (root && root->mapped) {
                 const auto* layer = Layer::try_from(root);
-                const auto* xsurf = wlr_xwayland_surface_try_from_wlr_surface(root);
                 bool keep_focus = layer && layer->is_focusable() && layer->output().is_enabled();
-                if (!keep_focus && xsurf && xsurf->override_redirect &&
-                    wlr_xwayland_surface_override_redirect_wants_focus(xsurf)) {
-                    update_popup_positions();
-                    int lx = 0;
-                    int ly = 0;
-                    keep_focus = m_scene->surface_coords(focused, lx, ly);
+                if (!keep_focus) {
+                    if (const auto* popup = find_popup(root); popup && popup->wants_focus()) {
+                        update_popup_positions();
+                        int lx = 0;
+                        int ly = 0;
+                        keep_focus = m_scene->surface_coords(focused, lx, ly);
+                    }
                 }
                 if (keep_focus) {
                     restack_windows();
@@ -1161,8 +1161,16 @@ namespace frost {
         m_windows.push_back(std::make_unique<window::XWayland>(*this, xsurface));
     }
 
+    Popup* Compositor::find_popup(const wlr_surface* surface) const noexcept {
+        if (!surface) {
+            return nullptr;
+        }
+        auto it = std::ranges::find_if(m_popups, [surface](const auto& popup) { return popup->surface() == surface; });
+        return it != m_popups.end() ? it->get() : nullptr;
+    }
+
     void Compositor::create_popup(wlr_xwayland_surface* xsurface) {
-        m_popups.push_back(std::make_unique<Popup>(*this, xsurface));
+        m_popups.push_back(std::make_unique<popup::XWayland>(*this, xsurface));
     }
 
     void Compositor::recreate_as_popup(Window* window) {
@@ -1176,11 +1184,11 @@ namespace frost {
         }
     }
 
-    void Compositor::recreate_as_window(Popup* popup) {
+    void Compositor::recreate_as_window(popup::XWayland* popup) {
         if (!popup) {
             return;
         }
-        auto* xsurface = popup->xwayland_surface();
+        auto* xsurface = popup->raw();
         remove_popup(popup);
         if (xsurface) {
             create_window(xsurface);
@@ -1194,26 +1202,23 @@ namespace frost {
     }
 
     void Compositor::dismiss_popups(scene::Tree* root, scene::Tree* except_root) {
-        while (true) {
-            auto it = std::ranges::find_if(std::views::reverse(m_popups), [root, except_root](const auto& p) {
-                if (!p->raw()) {
-                    return false;
+        bool dismissed = true;
+        while (dismissed) {
+            dismissed = false;
+            for (const auto& popup : std::views::reverse(m_popups)) {
+                if (popup->dismiss_if_matching(root, except_root)) {
+                    dismissed = true;
+                    break;
                 }
-                if (except_root && p->root_tree() == except_root) {
-                    return false;
-                }
-                return !root || p->root_tree() == root;
-            });
-            if (it == m_popups.rend()) {
-                break;
             }
-            wlr_xdg_popup_destroy((*it)->raw());
         }
     }
 
-    void Compositor::update_popup_positions() noexcept {
+    void Compositor::update_popup_positions(scene::Tree* root) noexcept {
         for (const auto& popup : m_popups) {
-            popup->update_position();
+            if (!root || popup->root_tree() == root) {
+                popup->update_position();
+            }
         }
     }
 
@@ -1271,7 +1276,7 @@ namespace frost {
             return;
         }
 
-        m_popups.push_back(std::make_unique<Popup>(*this, popup, root_tree));
+        m_popups.push_back(std::make_unique<popup::Xdg>(*this, popup, root_tree));
     }
 
     void Compositor::on_new_layer(wlr_layer_surface_v1* layer_surface) {

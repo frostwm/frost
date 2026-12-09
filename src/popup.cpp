@@ -8,6 +8,7 @@
 #include "frost/workspace.hpp"
 
 #include <algorithm>
+#include <cstdint>
 #include <optional>
 
 namespace frost {
@@ -65,89 +66,9 @@ namespace frost {
 
     }
 
-    Popup::Popup(Compositor& compositor, wlr_xdg_popup* xdg_popup, scene::Tree* root_tree)
-        : m_compositor(compositor), m_xdg_popup(xdg_popup), m_root_tree(root_tree) {
-        m_listeners.listen(&xdg_popup->events.destroy, this, &Popup::on_destroy);
-
-        scene::Tree* parent_tree = nullptr;
-        wlr_surface* parent_surface = wlr_surface_get_root_surface(xdg_popup->parent);
-        wlr_xdg_surface* parent_xdg = wlr_xdg_surface_try_from_wlr_surface(parent_surface);
-
-        if (parent_xdg && parent_xdg->role == WLR_XDG_SURFACE_ROLE_POPUP && parent_xdg->data) {
-            parent_tree = static_cast<scene::Tree*>(parent_xdg->data);
-        } else {
-            wlr_xdg_surface* root_xdg = wlr_xdg_surface_try_from_wlr_surface(root_popup_parent(xdg_popup->parent));
-            scene::Tree* target_layer = (root_xdg && root_xdg->role == WLR_XDG_SURFACE_ROLE_TOPLEVEL)
-                                            ? m_compositor.scene().window_popups()
-                                            : m_compositor.scene().popups();
-            m_wrapper_tree = target_layer->create_tree();
-            m_wrapper_tree->data = m_root_tree->data;
-            parent_tree = m_wrapper_tree;
-        }
-
-        xdg_popup->base->data = scene::create_xdg_surface(parent_tree, xdg_popup->base);
-
-        m_listeners.listen(&xdg_popup->base->surface->events.commit, this, &Popup::on_commit);
-        m_listeners.listen(&xdg_popup->events.reposition, this, &Popup::on_reposition);
-        m_listeners.listen(&xdg_popup->base->surface->events.map, this, &Popup::on_map);
-        m_listeners.listen(&xdg_popup->base->surface->events.unmap, this, &Popup::on_unmap);
-
-        update_position();
-    }
-
-    Popup::Popup(Compositor& compositor, wlr_xwayland_surface* xsurface)
-        : m_compositor(compositor), m_xwayland_surface(xsurface) {
-        m_listeners.listen(&xsurface->events.associate, this, &Popup::on_associate);
-        m_listeners.listen(&xsurface->events.dissociate, this, &Popup::on_dissociate);
-        m_listeners.listen(&xsurface->events.destroy, this, &Popup::on_destroy);
-        m_listeners.listen(&xsurface->events.request_configure, this, &Popup::on_request_configure);
-        m_listeners.listen(&xsurface->events.set_geometry, this, &Popup::update_position);
-        m_listeners.listen(&xsurface->events.set_override_redirect, this, &Popup::on_set_override_redirect);
-
-        if (xsurface->surface) {
-            on_associate();
-        }
-    }
-
     Popup::~Popup() {
-        m_workspace_listeners.clear();
-        m_surface_listeners.clear();
         m_listeners.clear();
-        m_workspace = nullptr;
-        if (m_xdg_popup && m_xdg_popup->base) {
-            if (auto* self_tree = static_cast<scene::Tree*>(m_xdg_popup->base->data)) {
-                m_xdg_popup->base->data = nullptr;
-                for (const auto& popup : m_compositor.popups()) {
-                    if (!popup->raw() || !popup->raw()->base) {
-                        continue;
-                    }
-                    for (auto* tree = static_cast<scene::Tree*>(popup->raw()->base->data); tree;
-                         tree = tree->parent()) {
-                        if (tree == self_tree) {
-                            popup->raw()->base->data = nullptr;
-                            break;
-                        }
-                    }
-                }
-            }
-        }
-        if (m_wrapper_tree) {
-            m_wrapper_tree->destroy();
-            m_wrapper_tree = nullptr;
-        }
-    }
-
-    void Popup::set_workspace(Workspace* workspace) {
-        m_workspace_listeners.clear();
-        m_workspace = workspace;
-        if (m_workspace && m_workspace->tree()) {
-            m_workspace_listeners.listen(m_workspace->tree()->destroy_signal(), this, &Popup::on_workspace_destroy);
-        }
-    }
-
-    void Popup::on_workspace_destroy() {
-        m_workspace = nullptr;
-        m_workspace_listeners.clear();
+        destroy_wrapper_tree();
     }
 
     bool Popup::is_visible_on(const wlr_box& output_box) const noexcept {
@@ -155,19 +76,7 @@ namespace frost {
             return false;
         }
 
-        scene::Tree* tree = nullptr;
-        if (m_xdg_popup) {
-            if (!m_xdg_popup->base || !m_xdg_popup->base->surface || !m_xdg_popup->base->surface->mapped) {
-                return false;
-            }
-            tree = static_cast<scene::Tree*>(m_xdg_popup->base->data);
-        } else if (m_xwayland_surface) {
-            if (!m_xwayland_surface->surface || !m_xwayland_surface->surface->mapped) {
-                return false;
-            }
-            tree = m_wrapper_tree;
-        }
-
+        scene::Tree* tree = mapped_tree();
         if (!tree) {
             return false;
         }
@@ -198,94 +107,223 @@ namespace frost {
         return visible;
     }
 
-    void Popup::update_position() noexcept {
-        if (m_wrapper_tree && m_root_tree) {
-            int root_lx = 0;
-            int root_ly = 0;
-            const bool visible = m_root_tree->coords(root_lx, root_ly);
-            m_wrapper_tree->set_position(root_lx, root_ly);
-            m_wrapper_tree->set_enabled(visible);
-        } else if (m_wrapper_tree && m_xwayland_surface) {
-            Workspace* ws = m_workspace;
-            if (const auto* parent = Window::try_from(m_xwayland_surface->parent); parent && parent->workspace()) {
-                ws = parent->workspace();
-            }
-            const bool visible = !ws || (ws->output().is_enabled() && ws == &ws->output().active_workspace() &&
-                                         !ws->output().animation().is_busy());
-            m_wrapper_tree->set_position(m_xwayland_surface->x, m_xwayland_surface->y);
-            m_wrapper_tree->set_enabled(visible);
-        }
-    }
-
-    void Popup::unconstrain() {
-        update_position();
-
-        int root_lx = 0;
-        int root_ly = 0;
-        static_cast<void>(m_root_tree->coords(root_lx, root_ly));
-
-        if (const auto output_box = resolve_constraint_box(m_compositor, m_xdg_popup, root_lx, root_ly)) {
-            const wlr_box toplevel_space_box{
-                .x = output_box->x - root_lx,
-                .y = output_box->y - root_ly,
-                .width = output_box->width,
-                .height = output_box->height,
-            };
-            wlr_xdg_popup_unconstrain_from_box(m_xdg_popup, &toplevel_space_box);
-            return;
-        }
-
-        wlr_xdg_surface_schedule_configure(m_xdg_popup->base);
-    }
-
-    void Popup::on_commit() {
-        if (m_xdg_popup->base->initial_commit) {
-            unconstrain();
-        }
-    }
-
-    void Popup::on_reposition() {
-        unconstrain();
-    }
-
-    void Popup::on_destroy() {
-        m_compositor.remove_popup(this);
-    }
-
-    void Popup::on_associate() {
-        m_surface_listeners.clear();
-        if (m_xwayland_surface && m_xwayland_surface->surface) {
-            m_surface_listeners.listen(&m_xwayland_surface->surface->events.map, this, &Popup::on_map);
-            m_surface_listeners.listen(&m_xwayland_surface->surface->events.unmap, this, &Popup::on_unmap);
-            if (m_xwayland_surface->surface->mapped) {
-                on_map();
-            }
-        }
-    }
-
-    void Popup::on_dissociate() {
-        set_workspace(nullptr);
-        m_surface_listeners.clear();
+    void Popup::destroy_wrapper_tree() noexcept {
         if (m_wrapper_tree) {
             m_wrapper_tree->destroy();
             m_wrapper_tree = nullptr;
         }
     }
 
-    void Popup::on_map() {
-        if (m_xwayland_surface) {
-            Workspace* ws = nullptr;
-            if (const auto* parent = Window::try_from(m_xwayland_surface->parent); parent && parent->workspace()) {
+    void Popup::on_destroy() {
+        m_compositor.remove_popup(this);
+    }
+
+    namespace popup {
+
+        Xdg::Xdg(Compositor& compositor, wlr_xdg_popup* xdg_popup, scene::Tree* root_tree)
+            : Popup(compositor), m_xdg_popup(xdg_popup), m_root_tree(root_tree) {
+            m_listeners.listen(&xdg_popup->events.destroy, this, &Xdg::on_destroy);
+
+            scene::Tree* parent_tree = nullptr;
+            wlr_surface* parent_surface = wlr_surface_get_root_surface(xdg_popup->parent);
+            wlr_xdg_surface* parent_xdg = wlr_xdg_surface_try_from_wlr_surface(parent_surface);
+
+            if (parent_xdg && parent_xdg->role == WLR_XDG_SURFACE_ROLE_POPUP && parent_xdg->data) {
+                parent_tree = static_cast<scene::Tree*>(parent_xdg->data);
+            } else {
+                wlr_xdg_surface* root_xdg = wlr_xdg_surface_try_from_wlr_surface(root_popup_parent(xdg_popup->parent));
+                scene::Tree* target_layer = (root_xdg && root_xdg->role == WLR_XDG_SURFACE_ROLE_TOPLEVEL)
+                                                ? m_compositor.scene().window_popups()
+                                                : m_compositor.scene().popups();
+                m_wrapper_tree = target_layer->create_tree();
+                m_wrapper_tree->data = m_root_tree->data;
+                parent_tree = m_wrapper_tree;
+            }
+
+            xdg_popup->base->data = scene::create_xdg_surface(parent_tree, xdg_popup->base);
+
+            m_listeners.listen(&xdg_popup->base->surface->events.commit, this, &Xdg::on_commit);
+            m_listeners.listen(&xdg_popup->events.reposition, this, &Xdg::on_reposition);
+            m_listeners.listen(&xdg_popup->base->surface->events.map,
+                               [this](void*) { m_compositor.update_cursor_focus(); });
+            m_listeners.listen(&xdg_popup->base->surface->events.unmap,
+                               [this](void*) { m_compositor.update_cursor_focus(); });
+
+            update_position();
+        }
+
+        Xdg::~Xdg() {
+            if (m_xdg_popup && m_xdg_popup->base) {
+                if (const auto* self_tree = static_cast<const scene::Tree*>(m_xdg_popup->base->data)) {
+                    m_xdg_popup->base->data = nullptr;
+                    for (const auto& popup : m_compositor.popups()) {
+                        popup->invalidate_subtree(self_tree);
+                    }
+                }
+            }
+        }
+
+        wlr_surface* Xdg::surface() const noexcept {
+            return (m_xdg_popup && m_xdg_popup->base) ? m_xdg_popup->base->surface : nullptr;
+        }
+
+        scene::Tree* Xdg::mapped_tree() const noexcept {
+            wlr_surface* surf = surface();
+            if (!surf || !surf->mapped) {
+                return nullptr;
+            }
+            return static_cast<scene::Tree*>(m_xdg_popup->base->data);
+        }
+
+        void Xdg::update_position() noexcept {
+            if (!m_wrapper_tree || !m_root_tree) {
+                return;
+            }
+            int root_lx = 0;
+            int root_ly = 0;
+            const bool visible = m_root_tree->coords(root_lx, root_ly);
+            m_wrapper_tree->set_position(root_lx, root_ly);
+            m_wrapper_tree->set_enabled(visible);
+        }
+
+        bool Xdg::dismiss_if_matching(const scene::Tree* root, const scene::Tree* except_root) {
+            if (!m_xdg_popup) {
+                return false;
+            }
+            if (except_root && m_root_tree == except_root) {
+                return false;
+            }
+            if (root && m_root_tree != root) {
+                return false;
+            }
+            wlr_xdg_popup_destroy(m_xdg_popup);
+            return true;
+        }
+
+        void Xdg::invalidate_subtree(const scene::Tree* ancestor) noexcept {
+            if (!m_xdg_popup || !m_xdg_popup->base) {
+                return;
+            }
+            for (const auto* tree = static_cast<const scene::Tree*>(m_xdg_popup->base->data); tree;
+                 tree = tree->parent()) {
+                if (tree == ancestor) {
+                    m_xdg_popup->base->data = nullptr;
+                    break;
+                }
+            }
+        }
+
+        void Xdg::unconstrain() {
+            update_position();
+
+            int root_lx = 0;
+            int root_ly = 0;
+            static_cast<void>(m_root_tree->coords(root_lx, root_ly));
+
+            if (const auto output_box = resolve_constraint_box(m_compositor, m_xdg_popup, root_lx, root_ly)) {
+                const wlr_box toplevel_space_box{
+                    .x = output_box->x - root_lx,
+                    .y = output_box->y - root_ly,
+                    .width = output_box->width,
+                    .height = output_box->height,
+                };
+                wlr_xdg_popup_unconstrain_from_box(m_xdg_popup, &toplevel_space_box);
+                return;
+            }
+
+            wlr_xdg_surface_schedule_configure(m_xdg_popup->base);
+        }
+
+        void Xdg::on_commit() {
+            if (m_xdg_popup->base->initial_commit) {
+                unconstrain();
+            }
+        }
+
+        void Xdg::on_reposition() {
+            unconstrain();
+        }
+
+        XWayland::XWayland(Compositor& compositor, wlr_xwayland_surface* xsurface)
+            : Popup(compositor), m_surface(xsurface) {
+            m_listeners.listen(&xsurface->events.associate, this, &XWayland::on_associate);
+            m_listeners.listen(&xsurface->events.dissociate, this, &XWayland::on_dissociate);
+            m_listeners.listen(&xsurface->events.destroy, this, &XWayland::on_destroy);
+            m_listeners.listen(&xsurface->events.request_configure, this, &XWayland::on_request_configure);
+            m_listeners.listen(&xsurface->events.set_geometry, this, &XWayland::update_position);
+            m_listeners.listen(&xsurface->events.set_override_redirect, this, &XWayland::on_set_override_redirect);
+
+            if (xsurface->surface) {
+                on_associate();
+            }
+        }
+
+        wlr_surface* XWayland::surface() const noexcept {
+            return m_surface ? m_surface->surface : nullptr;
+        }
+
+        bool XWayland::wants_focus() const noexcept {
+            return m_surface && m_surface->override_redirect &&
+                   wlr_xwayland_surface_override_redirect_wants_focus(m_surface);
+        }
+
+        void XWayland::set_activated(bool activated) noexcept {
+            if (m_surface) {
+                wlr_xwayland_surface_activate(m_surface, activated);
+            }
+        }
+
+        scene::Tree* XWayland::mapped_tree() const noexcept {
+            wlr_surface* surf = surface();
+            if (!surf || !surf->mapped) {
+                return nullptr;
+            }
+            return m_wrapper_tree;
+        }
+
+        void XWayland::update_position() noexcept {
+            if (!m_wrapper_tree || !m_surface) {
+                return;
+            }
+            Workspace* ws = m_workspace;
+            if (const auto* parent = Window::try_from(m_surface->parent); parent && parent->workspace()) {
                 ws = parent->workspace();
-            } else if (m_xwayland_surface->pid > 0) {
+            }
+            const bool visible = !ws || (ws->output().is_enabled() && ws == &ws->output().active_workspace() &&
+                                         !ws->output().animation().is_busy());
+            m_wrapper_tree->set_position(m_surface->x, m_surface->y);
+            m_wrapper_tree->set_enabled(visible);
+        }
+
+        void XWayland::on_associate() {
+            m_surface_listeners.clear();
+            if (m_surface && m_surface->surface) {
+                m_surface_listeners.listen(&m_surface->surface->events.map, this, &XWayland::on_map);
+                m_surface_listeners.listen(&m_surface->surface->events.unmap, this, &XWayland::on_unmap);
+                if (m_surface->surface->mapped) {
+                    on_map();
+                }
+            }
+        }
+
+        void XWayland::on_dissociate() {
+            set_workspace(nullptr);
+            m_surface_listeners.clear();
+            destroy_wrapper_tree();
+        }
+
+        void XWayland::on_map() {
+            Workspace* ws = nullptr;
+            if (const auto* parent = Window::try_from(m_surface->parent); parent && parent->workspace()) {
+                ws = parent->workspace();
+            } else if (m_surface->pid > 0) {
                 if (const Window* focused = m_compositor.focused_window();
-                    focused && focused->xwayland_surface() &&
-                    focused->xwayland_surface()->pid == m_xwayland_surface->pid) {
+                    focused && focused->xwayland_surface() && focused->xwayland_surface()->pid == m_surface->pid) {
                     ws = focused->workspace();
                 }
             }
             if (!ws) {
-                Output* out = m_compositor.output_at(m_xwayland_surface->x, m_xwayland_surface->y);
+                Output* out = m_compositor.output_at(m_surface->x, m_surface->y);
                 if (!out) {
                     out = m_compositor.focused_output();
                 }
@@ -295,51 +333,57 @@ namespace frost {
             }
             set_workspace(ws);
 
-            if (m_wrapper_tree) {
-                m_wrapper_tree->destroy();
-            }
+            destroy_wrapper_tree();
             m_wrapper_tree = m_compositor.scene().window_popups()->create_tree();
             if (m_wrapper_tree) {
-                scene::create_subsurface_tree(m_wrapper_tree, m_xwayland_surface->surface);
+                scene::create_subsurface_tree(m_wrapper_tree, m_surface->surface);
                 update_position();
             }
-            if (m_wrapper_tree && m_wrapper_tree->enabled() &&
-                wlr_xwayland_surface_override_redirect_wants_focus(m_xwayland_surface) && !m_compositor.is_locked()) {
-                wlr_xwayland_surface_activate(m_xwayland_surface, true);
-                m_compositor.focus_surface(m_xwayland_surface->surface);
+            if (m_wrapper_tree && m_wrapper_tree->enabled() && wants_focus() && !m_compositor.is_locked()) {
+                set_activated(true);
+                m_compositor.focus_surface(m_surface->surface);
             }
+            m_compositor.update_cursor_focus();
         }
-        m_compositor.update_cursor_focus();
-    }
 
-    void Popup::on_unmap() {
-        if (m_xwayland_surface) {
+        void XWayland::on_unmap() {
             set_workspace(nullptr);
-            if (m_wrapper_tree) {
-                m_wrapper_tree->destroy();
-                m_wrapper_tree = nullptr;
-            }
-            if (m_xwayland_surface->surface &&
-                m_compositor.input().seat().focused_surface() == m_xwayland_surface->surface) {
+            destroy_wrapper_tree();
+            if (m_surface->surface && m_compositor.input().seat().focused_surface() == m_surface->surface) {
                 m_compositor.refocus();
                 return;
             }
+            m_compositor.update_cursor_focus();
         }
-        m_compositor.update_cursor_focus();
-    }
 
-    void Popup::on_request_configure(wlr_xwayland_surface_configure_event* event) {
-        wlr_xwayland_surface_configure(m_xwayland_surface, event->x, event->y, std::max<uint16_t>(1, event->width),
-                                       std::max<uint16_t>(1, event->height));
-        if (m_wrapper_tree && m_xwayland_surface->surface && m_xwayland_surface->surface->mapped) {
-            m_wrapper_tree->set_position(event->x, event->y);
+        void XWayland::on_request_configure(wlr_xwayland_surface_configure_event* event) {
+            wlr_xwayland_surface_configure(m_surface, event->x, event->y, std::max<uint16_t>(1, event->width),
+                                           std::max<uint16_t>(1, event->height));
+            if (m_wrapper_tree && m_surface->surface && m_surface->surface->mapped) {
+                m_wrapper_tree->set_position(event->x, event->y);
+            }
         }
-    }
 
-    void Popup::on_set_override_redirect() {
-        if (m_xwayland_surface && !m_xwayland_surface->override_redirect) {
-            m_compositor.recreate_as_window(this);
+        void XWayland::on_set_override_redirect() {
+            if (m_surface && !m_surface->override_redirect) {
+                m_compositor.recreate_as_window(this);
+            }
         }
+
+        void XWayland::set_workspace(Workspace* workspace) {
+            m_workspace_listeners.clear();
+            m_workspace = workspace;
+            if (m_workspace && m_workspace->tree()) {
+                m_workspace_listeners.listen(m_workspace->tree()->destroy_signal(), this,
+                                             &XWayland::on_workspace_destroy);
+            }
+        }
+
+        void XWayland::on_workspace_destroy() {
+            m_workspace = nullptr;
+            m_workspace_listeners.clear();
+        }
+
     }
 
 }
