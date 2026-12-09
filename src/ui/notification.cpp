@@ -1,8 +1,6 @@
 #include "frost/ui/notification.hpp"
 #include "frost/compositor.hpp"
 #include "frost/config.hpp"
-#include "frost/output.hpp"
-#include "frost/scene.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -16,6 +14,12 @@ namespace frost::ui {
 
     namespace {
 
+        constexpr SpringConfig notification_spring{
+            .stiffness = 500.0,
+            .damping_ratio = 1.0,
+            .pos_epsilon = 0.005,
+            .vel_epsilon = 0.05,
+        };
         constexpr size_t max_line_bytes = 120;
         constexpr int auto_hide_ms = 6000;
         constexpr int top_margin = 16;
@@ -191,20 +195,10 @@ namespace frost::ui {
         return out;
     }
 
-    ConfigNotification::ConfigNotification(Compositor& compositor)
-        : m_compositor(compositor), m_tree(m_compositor.scene().ui()->create_tree()) {
-        if (m_tree) {
-            m_tree->set_enabled(false);
-        }
-    }
+    ConfigNotification::ConfigNotification(Compositor& compositor) : AnimatedOverlay(compositor, notification_spring) {}
 
     ConfigNotification::~ConfigNotification() {
         cancel_timer();
-        clear_scene();
-        if (m_tree) {
-            m_tree->destroy();
-            m_tree = nullptr;
-        }
     }
 
     void ConfigNotification::show(std::span<const ConfigError> errors) {
@@ -213,14 +207,12 @@ namespace frost::ui {
         std::string next_markup = format_config_error_markup(errors);
         if (next_markup != m_markup) {
             m_markup = std::move(next_markup);
-            m_cache.clear();
+            clear_cache();
         }
 
         m_pending = false;
-        rebuild_scene();
-        if (m_output_nodes.empty()) {
-            m_state = State::Hidden;
-            m_spring.reset(0.0, 0.0);
+        if (!rebuild_scene()) {
+            reset_hidden();
             m_pending = true;
             return;
         }
@@ -232,198 +224,77 @@ namespace frost::ui {
         m_pending = false;
         cancel_timer();
 
-        if (m_state == State::Hidden) {
-            m_markup.clear();
-            m_cache.clear();
+        if (!is_visible()) {
+            on_hidden();
             return;
         }
 
-        if (immediate || !m_compositor.config().animations().enabled) {
-            finish_hide();
-            schedule_frames();
-            return;
-        }
-
-        if (m_state == State::Hiding) {
-            return;
-        }
-
-        const double start = m_spring.value();
-        m_state = State::Hiding;
-        m_spring.reset(start, 0.0);
-        m_spring.set_target(0.0);
-        m_last_time = Clock::now();
-        apply_visuals();
-        schedule_frames();
+        static_cast<void>(begin_hide(immediate));
     }
 
-    void ConfigNotification::sync() {
+    bool ConfigNotification::sync() {
         if (m_pending) {
-            rebuild_scene();
-            if (m_output_nodes.empty()) {
-                return;
+            if (!rebuild_scene()) {
+                return false;
             }
             m_pending = false;
             begin_show();
-            return;
-        }
-
-        if (!is_visible()) {
-            return;
-        }
-
-        rebuild_scene();
-        if (m_output_nodes.empty()) {
-            finish_hide();
-            return;
-        }
-
-        apply_visuals();
-        schedule_frames();
-    }
-
-    bool ConfigNotification::step(TimePoint now) noexcept {
-        if (!is_animating()) {
             return false;
         }
 
-        const double dt = step_dt(m_last_time, now, 0.05, m_compositor.config().animations().slowdown);
-        m_last_time = now;
-        m_spring.advance(dt);
-
-        if (m_state == State::Showing && m_spring.is_settled()) {
-            m_state = State::Visible;
-            m_spring.reset(1.0, 0.0);
-            arm_timer();
-        } else if (m_state == State::Hiding && (m_spring.value() <= 0.005 || m_spring.is_settled())) {
-            finish_hide();
-            return false;
-        }
-
-        apply_visuals();
-        return is_animating();
+        static_cast<void>(AnimatedOverlay::sync());
+        return false;
     }
 
-    void ConfigNotification::snap() {
-        if (m_state == State::Showing) {
-            m_state = State::Visible;
-            m_spring.reset(1.0, 0.0);
-            arm_timer();
-            apply_visuals();
-            schedule_frames();
-        } else if (m_state == State::Hiding) {
-            finish_hide();
-            schedule_frames();
-        }
-    }
-
-    void ConfigNotification::begin_show() {
-        if (m_compositor.config().animations().enabled) {
-            m_state = State::Showing;
-            m_spring.reset(0.0, 0.0);
-            m_spring.set_target(1.0);
-            m_last_time = Clock::now();
-        } else {
-            m_state = State::Visible;
-            m_spring.reset(1.0, 0.0);
-            arm_timer();
-        }
-        apply_visuals();
-        schedule_frames();
-    }
-
-    void ConfigNotification::finish_hide() noexcept {
+    void ConfigNotification::on_hidden() noexcept {
         cancel_timer();
-        m_state = State::Hidden;
-        m_spring.reset(0.0, 0.0);
-        clear_scene();
         m_markup.clear();
-        m_cache.clear();
+        clear_cache();
     }
 
-    void ConfigNotification::clear_scene() noexcept {
-        m_output_nodes.clear();
-        if (!m_tree) {
-            return;
+    std::optional<TextBoxStyle> ConfigNotification::current_style() const noexcept {
+        if (m_markup.empty()) {
+            return std::nullopt;
         }
-        m_tree->set_enabled(false);
-        m_tree->destroy_children();
+        return make_notification_style(m_markup);
     }
 
-    void ConfigNotification::rebuild_scene() {
-        clear_scene();
-        if (!m_tree || m_markup.empty()) {
-            return;
+    bool ConfigNotification::add_output_node(const wlr_box& box, const Buffer& buffer) {
+        scene::Tree* clip_tree = m_tree->create_tree();
+        if (!clip_tree) {
+            return false;
+        }
+        clip_tree->set_position(box.x, box.y);
+        clip_tree->set_clip(wlr_box{.x = 0, .y = 0, .width = box.width, .height = box.height});
+
+        scene::Buffer* banner = clip_tree->create_buffer(buffer.raw());
+        if (!banner) {
+            clip_tree->destroy();
+            return false;
         }
 
-        const TextBoxStyle style = make_notification_style(m_markup);
-        for (const auto& out : m_compositor.outputs()) {
-            if (!out->is_enabled()) {
-                continue;
-            }
-            const wlr_box box = out->layout_box();
-            if (box.width <= 0 || box.height <= 0) {
-                continue;
-            }
+        const int max_w = std::max(1, box.width - (top_margin * 2));
+        const int max_h = std::max(1, box.height - (top_margin * 2));
+        const auto [dst_w, dst_h] = fit_extent(buffer.logical_width(), buffer.logical_height(), max_w, max_h);
+        banner->set_dest_size(dst_w, dst_h);
 
-            const Buffer* buf = m_cache.get_or_fallback(out->raw()->scale, style);
-            if (!buf) {
-                continue;
-            }
-
-            scene::Tree* clip_tree = m_tree->create_tree();
-            if (!clip_tree) {
-                continue;
-            }
-            clip_tree->set_position(box.x, box.y);
-            clip_tree->set_clip(wlr_box{.x = 0, .y = 0, .width = box.width, .height = box.height});
-
-            scene::Buffer* banner = clip_tree->create_buffer(buf->raw());
-            if (!banner) {
-                clip_tree->destroy();
-                continue;
-            }
-
-            int dst_w = buf->logical_width();
-            int dst_h = buf->logical_height();
-            const int max_w = std::max(1, box.width - (top_margin * 2));
-            const int max_h = std::max(1, box.height - (top_margin * 2));
-            if (dst_w > max_w || dst_h > max_h) {
-                const double fit = std::min(static_cast<double>(max_w) / dst_w, static_cast<double>(max_h) / dst_h);
-                dst_w = std::max(1, static_cast<int>(std::floor(dst_w * fit)));
-                dst_h = std::max(1, static_cast<int>(std::floor(dst_h * fit)));
-            }
-            banner->set_dest_size(dst_w, dst_h);
-
-            const int margin = std::min(top_margin, std::max(0, box.height - dst_h));
-            m_output_nodes.push_back(OutputNode{
-                .banner = banner,
-                .x = center_offset(box.width, dst_w),
-                .height = dst_h,
-                .margin = margin,
-            });
-        }
+        const int margin = std::min(top_margin, std::max(0, box.height - dst_h));
+        m_output_nodes.push_back(OutputNode{
+            .banner = banner,
+            .x = center_offset(box.width, dst_w),
+            .height = dst_h,
+            .margin = margin,
+        });
+        return true;
     }
 
     void ConfigNotification::apply_visuals() noexcept {
-        const double val = std::clamp(m_spring.value(), 0.0, 1.0);
+        const double val = std::clamp(spring_value(), 0.0, 1.0);
 
         for (const auto& node : m_output_nodes) {
             const double y_range = static_cast<double>(node.height + node.margin);
             const int y = static_cast<int>(std::lround(-static_cast<double>(node.height) + (val * y_range)));
             node.banner->set_position(node.x, y);
-        }
-
-        if (m_tree) {
-            m_tree->set_enabled(!m_output_nodes.empty());
-        }
-    }
-
-    void ConfigNotification::schedule_frames() const noexcept {
-        for (const auto& out : m_compositor.outputs()) {
-            if (out->is_enabled() && out->raw()) {
-                wlr_output_schedule_frame(out->raw());
-            }
         }
     }
 
