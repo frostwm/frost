@@ -140,6 +140,16 @@ namespace frost::ui {
             EXPECT_EQ(bad_cache.get_or_fallback(2.0f, bad_style), nullptr);
             EXPECT_EQ(bad_cache.get_or_fallback(1.0f, bad_style), nullptr);
 
+            const Buffer* recovered = bad_cache.get(2.0f, style);
+            ASSERT_NE(recovered, nullptr);
+            EXPECT_GT(recovered->logical_width(), 0);
+
+            const TextBoxStyle wider_style{.markup = "Scale Cache — Much Wider Text"};
+            const int old_width = a1->logical_width();
+            const Buffer* updated = cache.get(1.5f, wider_style);
+            ASSERT_NE(updated, nullptr);
+            EXPECT_GT(updated->logical_width(), old_width);
+
             cache.clear();
             const Buffer* after_clear = cache.get(1.5f, style);
             ASSERT_NE(after_clear, nullptr);

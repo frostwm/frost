@@ -62,6 +62,30 @@ namespace frost {
             EXPECT_FALSE(erase_unique_ptr(items, first));
         }
 
+        TEST(UtilTest, PixmanRegionManagesLifetimeAndMoves) {
+            PixmanRegion empty;
+            EXPECT_FALSE(empty.not_empty());
+
+            PixmanRegion negative(0, 0, -5, -10);
+            EXPECT_FALSE(negative.not_empty());
+
+            PixmanRegion multi(0, 0, 10, 10);
+            pixman_region32_union_rect(multi.get(), multi.get(), 20, 20, 10, 10);
+            pixman_region32_union_rect(multi.get(), multi.get(), 40, 40, 10, 10);
+            EXPECT_TRUE(multi.not_empty());
+            EXPECT_EQ(pixman_region32_n_rects(multi.get()), 3);
+
+            PixmanRegion moved(std::move(multi));
+            EXPECT_FALSE(multi.not_empty()); // NOLINT(bugprone-use-after-move)
+            EXPECT_EQ(pixman_region32_n_rects(moved.get()), 3);
+
+            PixmanRegion assigned(wlr_box{.x = 1, .y = 2, .width = 3, .height = 4});
+            EXPECT_TRUE(assigned.not_empty());
+            assigned = std::move(moved);
+            EXPECT_FALSE(moved.not_empty()); // NOLINT(bugprone-use-after-move)
+            EXPECT_EQ(pixman_region32_n_rects(assigned.get()), 3);
+        }
+
     }
 
 }
