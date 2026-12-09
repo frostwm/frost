@@ -129,16 +129,21 @@ namespace frost {
         [[nodiscard]] Output* output_from_lock_surface(wlr_surface* surface) const noexcept {
             return m_lock ? m_lock->output_from_surface(surface) : nullptr;
         }
+        [[nodiscard]] wlr_surface* lock_surface_for(const Output* output) const noexcept {
+            return m_lock ? m_lock->surface_for_output(output) : nullptr;
+        }
         void sync_session_lock() {
             if (m_lock) {
                 m_lock->sync();
             }
         }
-        void check_session_locked_done() {
+        void remove_lock_surface(const Output* output) noexcept {
             if (m_lock) {
-                m_lock->try_send_locked();
+                m_lock->remove_output(output);
             }
         }
+        void on_session_locked(bool already_locked);
+        void on_session_unlocked();
         [[nodiscard]] bool allows_tearing(const Output* output) const noexcept;
         [[nodiscard]] wlr_ext_foreign_toplevel_list_v1* foreign_toplevel_list() const noexcept {
             return m_foreign_toplevel_list;

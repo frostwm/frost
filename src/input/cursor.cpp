@@ -456,7 +456,9 @@ namespace frost::input {
                         m_input.compositor().scene().surface_at(m_wlr_cursor->x, m_wlr_cursor->y, &sx, &sy)) {
                     if (auto* out = m_input.compositor().output_from_lock_surface(surface)) {
                         m_input.compositor().set_focused_output(out);
-                        m_input.compositor().focus_surface(out->lock_surface()->surface);
+                        if (wlr_surface* lock_surf = m_input.compositor().lock_surface_for(out)) {
+                            m_input.compositor().focus_surface(lock_surf);
+                        }
                     }
                 }
             }

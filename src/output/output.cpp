@@ -74,7 +74,7 @@ namespace frost {
     }
 
     Output::~Output() {
-        destroy_lock_surface();
+        m_compositor.remove_lock_surface(this);
         m_listeners.clear();
         m_scene_output.reset();
         if (m_wlr_output && m_compositor.output_layout()) {
@@ -461,64 +461,6 @@ namespace frost {
         }
 
         m_compositor.update_cursor_focus();
-    }
-
-    void Output::set_lock_surface(wlr_session_lock_surface_v1* lock_surface) {
-        m_lock_surface = lock_surface;
-        m_scene_lock_surface = m_compositor.scene().lock_surfaces()->create_tree();
-        if (m_scene_lock_surface) {
-            scene::create_subsurface_tree(m_scene_lock_surface, m_lock_surface->surface);
-        }
-        m_lock_surface_listeners.listen(&m_lock_surface->surface->events.map, this, &Output::on_lock_surface_map);
-        m_lock_surface_listeners.listen(&m_lock_surface->events.destroy, this, &Output::on_lock_surface_destroy);
-        configure_lock_surface();
-    }
-
-    void Output::configure_lock_surface() {
-        if (!m_lock_surface) {
-            return;
-        }
-        const wlr_box box = layout_box();
-        if (m_scene_lock_surface) {
-            m_scene_lock_surface->set_enabled(is_enabled());
-            m_scene_lock_surface->set_position(box.x, box.y);
-        }
-        int eff_width = 0;
-        int eff_height = 0;
-        if ((box.width <= 0 || box.height <= 0) && m_wlr_output) {
-            wlr_output_effective_resolution(m_wlr_output, &eff_width, &eff_height);
-        }
-        const uint32_t width =
-            box.width > 0 ? static_cast<uint32_t>(box.width) : (eff_width > 0 ? static_cast<uint32_t>(eff_width) : 1);
-        const uint32_t height = box.height > 0 ? static_cast<uint32_t>(box.height)
-                                               : (eff_height > 0 ? static_cast<uint32_t>(eff_height) : 1);
-        if (m_lock_configured_width == width && m_lock_configured_height == height) {
-            return;
-        }
-        m_lock_configured_width = width;
-        m_lock_configured_height = height;
-        wlr_session_lock_surface_v1_configure(m_lock_surface, width, height);
-    }
-
-    void Output::destroy_lock_surface() {
-        m_lock_surface_listeners.clear();
-        m_lock_surface = nullptr;
-        m_lock_configured_width = 0;
-        m_lock_configured_height = 0;
-        if (m_scene_lock_surface) {
-            m_scene_lock_surface->destroy();
-            m_scene_lock_surface = nullptr;
-        }
-    }
-
-    void Output::on_lock_surface_map() {
-        m_compositor.refocus();
-        m_compositor.check_session_locked_done();
-    }
-
-    void Output::on_lock_surface_destroy() {
-        destroy_lock_surface();
-        m_compositor.refocus();
     }
 
 }

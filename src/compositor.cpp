@@ -766,6 +766,24 @@ namespace frost {
         }
     }
 
+    void Compositor::on_session_locked(bool already_locked) {
+        hide_config_error(true);
+        if (already_locked) {
+            hide_exit_dialog(true);
+            dismiss_popups();
+            return;
+        }
+        m_scene->set_session_lock_active(true);
+        m_scene->update_lock_background(outputs());
+        cancel_interactions({.animations = true});
+        refocus();
+    }
+
+    void Compositor::on_session_unlocked() {
+        m_scene->set_session_lock_active(false);
+        refocus();
+    }
+
     bool Compositor::start_window_pick(std::move_only_function<void(const Window*)> callback) {
         if (!m_input || is_session_locked() || m_window_picker || !callback) {
             return false;
