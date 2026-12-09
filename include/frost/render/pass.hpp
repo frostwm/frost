@@ -3,6 +3,7 @@
 #include "frost/render/egl.hpp"
 #include "frost/wlroots.hpp"
 
+#include <array>
 #include <cstdint>
 
 namespace frost::render {
@@ -26,6 +27,26 @@ namespace frost::render {
         float inner_radius = 0.0f;
         float power = 2.0f;
     };
+
+    struct TexQuadParams {
+        const std::array<float, 9>* proj = nullptr;
+        const std::array<float, 9>* tex_proj = nullptr;
+        GLenum target = GL_TEXTURE_2D;
+        GLuint texture = 0;
+        GLint filter = GL_LINEAR;
+        float alpha = 1.0f;
+        bool has_alpha = false;
+        int tf_code = 0;
+        const std::array<float, 9>* color_matrix = nullptr;
+        float luminance_mult = 1.0f;
+        bool encode_output = false;
+        const RoundClip* round_clip = nullptr;
+        const pixman_region32_t* clip = nullptr;
+        int fb_width = 0;
+        int fb_height = 0;
+    };
+
+    [[nodiscard]] bool draw_textured_quad(Renderer& renderer, const TexQuadParams& params) noexcept;
 
     struct Pass {
         wlr_render_pass base{};

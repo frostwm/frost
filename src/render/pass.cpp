@@ -213,6 +213,45 @@ namespace frost::render {
 
     }
 
+    bool draw_textured_quad(Renderer& renderer, const TexQuadParams& params) noexcept {
+        if (!params.proj || !params.tex_proj || params.texture == 0) {
+            return false;
+        }
+
+        const auto& prog =
+            (params.target == GL_TEXTURE_EXTERNAL_OES) ? renderer.shaders().tex_oes() : renderer.shaders().tex_2d();
+        if (prog.program == 0) {
+            return false;
+        }
+
+        renderer.bind_vao(renderer.quad_vao());
+        renderer.use_program(prog.program);
+
+        glUniformMatrix3fv(prog.u_proj, 1, GL_FALSE, params.proj->data());
+        glUniformMatrix3fv(prog.u_tex_proj, 1, GL_FALSE, params.tex_proj->data());
+        glUniform1i(prog.u_tex, 0);
+        glUniform1f(prog.u_alpha, params.alpha);
+        glUniform1i(prog.u_has_alpha, params.has_alpha ? 1 : 0);
+        glUniform1i(prog.u_tf, params.tf_code);
+        glUniform1i(prog.u_has_color_matrix, params.color_matrix ? 1 : 0);
+        if (params.color_matrix) {
+            glUniformMatrix3fv(prog.u_color_matrix, 1, GL_FALSE, params.color_matrix->data());
+        }
+        glUniform1f(prog.u_luminance_mult, params.luminance_mult);
+        glUniform1i(prog.u_encode_output, params.encode_output ? 1 : 0);
+        upload_round_clip_uniforms(prog.u_round_center, prog.u_round_half, prog.u_round_radius, prog.u_round_power,
+                                   params.round_clip);
+
+        glActiveTexture(GL_TEXTURE0);
+        glBindTexture(params.target, params.texture);
+        glTexParameteri(params.target, GL_TEXTURE_MIN_FILTER, params.filter);
+        glTexParameteri(params.target, GL_TEXTURE_MAG_FILTER, params.filter);
+
+        draw_clipped(renderer, params.clip, params.fb_width, params.fb_height);
+        glBindTexture(params.target, 0);
+        return true;
+    }
+
     Pass* Pass::from_wlr(wlr_render_pass* wlr_pass) noexcept {
         if (!wlr_pass || wlr_pass->impl != &k_pass_impl) {
             return nullptr;
@@ -391,13 +430,6 @@ namespace frost::render {
 
         tex->ensure_dmabuf_color(options.color_encoding, options.color_range);
 
-        const auto& prog =
-            (tex->target == GL_TEXTURE_EXTERNAL_OES) ? renderer->shaders().tex_oes() : renderer->shaders().tex_2d();
-        if (prog.program == 0) {
-            failed = true;
-            return;
-        }
-
         const float alpha = wlr_render_texture_options_get_alpha(&options);
         const bool has_round = is_round_clip_active(round_clip);
         const bool blend = (options.blend_mode == WLR_RENDER_BLEND_MODE_PREMULTIPLIED) &&
@@ -432,39 +464,36 @@ namespace frost::render {
 
         renderer->bind_fbo(use_linear ? target->linear_fbo : target->fbo);
         renderer->set_viewport(width, height);
-        renderer->bind_vao(renderer->quad_vao());
-        renderer->use_program(prog.program);
         renderer->set_blend(blend);
 
         const Mat3 proj = build_dst_proj(dst, width, height);
         const Mat3 tex_proj = build_tex_proj(src, tex->base.width, tex->base.height, options.transform);
-        glUniformMatrix3fv(prog.u_proj, 1, GL_FALSE, proj.data());
-        glUniformMatrix3fv(prog.u_tex_proj, 1, GL_FALSE, tex_proj.data());
-        glUniform1i(prog.u_tex, 0);
-        glUniform1f(prog.u_alpha, alpha);
-        glUniform1i(prog.u_has_alpha, tex->has_alpha ? 1 : 0);
-        glUniform1i(prog.u_tf, tf_code);
-        glUniform1i(prog.u_has_color_matrix, has_color_matrix ? 1 : 0);
-        if (has_color_matrix) {
-            glUniformMatrix3fv(prog.u_color_matrix, 1, GL_FALSE, color_matrix.data());
-        }
-        glUniform1f(prog.u_luminance_mult, lum_mult);
-        glUniform1i(prog.u_encode_output, use_linear ? 0 : 1);
-        upload_round_clip_uniforms(prog.u_round_center, prog.u_round_half, prog.u_round_radius, prog.u_round_power,
-                                   round_clip);
-
         const GLint filter = (options.filter_mode == WLR_SCALE_FILTER_NEAREST) ? GL_NEAREST : GL_LINEAR;
-        glActiveTexture(GL_TEXTURE0);
-        glBindTexture(tex->target, gl_tex);
-        glTexParameteri(tex->target, GL_TEXTURE_MIN_FILTER, filter);
-        glTexParameteri(tex->target, GL_TEXTURE_MAG_FILTER, filter);
 
-        draw_clipped(*renderer, options.clip, width, height);
+        if (!draw_textured_quad(*renderer, {
+                                               .proj = &proj,
+                                               .tex_proj = &tex_proj,
+                                               .target = tex->target,
+                                               .texture = gl_tex,
+                                               .filter = filter,
+                                               .alpha = alpha,
+                                               .has_alpha = tex->has_alpha,
+                                               .tf_code = tf_code,
+                                               .color_matrix = has_color_matrix ? &color_matrix : nullptr,
+                                               .luminance_mult = lum_mult,
+                                               .encode_output = !use_linear,
+                                               .round_clip = round_clip,
+                                               .clip = options.clip,
+                                               .fb_width = width,
+                                               .fb_height = height,
+                                           })) {
+            failed = true;
+            return;
+        }
+
         if (use_linear) {
             add_dirty_clipped(dirty, dst, options.clip, width, height);
         }
-
-        glBindTexture(tex->target, 0);
     }
 
     bool Pass::submit() {

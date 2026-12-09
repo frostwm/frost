@@ -1,11 +1,13 @@
 #include "frost/render/texture.hpp"
 #include "frost/log.hpp"
 #include "frost/render/formats.hpp"
+#include "frost/render/pass.hpp"
 #include "frost/render/renderer.hpp"
 
 #include <drm_fourcc.h>
 
 #include <algorithm>
+#include <array>
 #include <cstdint>
 #include <type_traits>
 #include <utility>
@@ -234,25 +236,13 @@ namespace frost::render {
                     return false;
                 }
 
-                const auto& prog = (tex->target == GL_TEXTURE_EXTERNAL_OES) ? tex->renderer->shaders().tex_oes()
-                                                                            : tex->renderer->shaders().tex_2d();
-                if (prog.program == 0) {
-                    tex->renderer->bind_fbo(0);
-                    glDeleteFramebuffers(1, &fbo);
-                    glDeleteTextures(1, &tmp_tex);
-                    return false;
-                }
-
                 tex->renderer->set_viewport(src.width, src.height);
-                tex->renderer->set_scissor(false);
                 tex->renderer->set_blend(false);
-                tex->renderer->use_program(prog.program);
-                tex->renderer->bind_vao(tex->renderer->quad_vao());
 
-                const float proj[9] = {2.0f, 0.0f, 0.0f, 0.0f, 2.0f, 0.0f, -1.0f, -1.0f, 1.0f};
+                const std::array<float, 9> proj{2.0f, 0.0f, 0.0f, 0.0f, 2.0f, 0.0f, -1.0f, -1.0f, 1.0f};
                 const float inv_w = 1.0f / static_cast<float>(wlr_tex->width);
                 const float inv_h = 1.0f / static_cast<float>(wlr_tex->height);
-                const float tex_proj[9] = {
+                const std::array<float, 9> tex_proj{
                     static_cast<float>(src.width) * inv_w,
                     0.0f,
                     0.0f,
@@ -263,23 +253,19 @@ namespace frost::render {
                     static_cast<float>(src.y) * inv_h,
                     1.0f,
                 };
-                glUniformMatrix3fv(prog.u_proj, 1, GL_FALSE, proj);
-                glUniformMatrix3fv(prog.u_tex_proj, 1, GL_FALSE, tex_proj);
-                glUniform1i(prog.u_tex, 0);
-                glUniform1f(prog.u_alpha, 1.0f);
-                glUniform1i(prog.u_has_alpha, tex->has_alpha ? 1 : 0);
-                glUniform1i(prog.u_tf, 0);
-                glUniform1i(prog.u_has_color_matrix, 0);
-                glUniform1f(prog.u_luminance_mult, 1.0f);
-                glUniform1i(prog.u_encode_output, 0);
-                glUniform1f(prog.u_round_radius, 0.0f);
-
-                glActiveTexture(GL_TEXTURE0);
-                glBindTexture(tex->target, gl_tex);
-                glTexParameteri(tex->target, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
-                glTexParameteri(tex->target, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
-                glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
-                glBindTexture(tex->target, 0);
+                if (!draw_textured_quad(*tex->renderer, {
+                                                            .proj = &proj,
+                                                            .tex_proj = &tex_proj,
+                                                            .target = tex->target,
+                                                            .texture = gl_tex,
+                                                            .filter = GL_NEAREST,
+                                                            .has_alpha = tex->has_alpha,
+                                                        })) {
+                    tex->renderer->bind_fbo(0);
+                    glDeleteFramebuffers(1, &fbo);
+                    glDeleteTextures(1, &tmp_tex);
+                    return false;
+                }
             }
 
             void* dst_ptr = wlr_texture_read_pixel_options_get_data(options);
