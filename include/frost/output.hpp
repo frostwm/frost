@@ -5,6 +5,7 @@
 #include "frost/listener.hpp"
 #include "frost/wlroots.hpp"
 
+#include <cstdint>
 #include <memory>
 #include <optional>
 #include <span>
@@ -31,9 +32,8 @@ namespace frost {
 
         [[nodiscard]] bool matches(const wlr_output* wlr_out) const noexcept { return m_wlr_output == wlr_out; }
         [[nodiscard]] bool is_enabled() const noexcept { return m_wlr_output->enabled; }
-        [[nodiscard]] bool is_config_disabled() const noexcept { return m_config_disabled; }
-        [[nodiscard]] bool is_dpms_off() const noexcept { return m_dpms_off; }
-        void set_dpms_off(bool off) noexcept { m_dpms_off = off; }
+        [[nodiscard]] bool is_config_disabled() const noexcept { return m_state == State::Disabled; }
+        [[nodiscard]] bool set_dpms(bool on, const OutputConfig* cfg);
         [[nodiscard]] const OutputConfig* runtime_override() const noexcept {
             return m_runtime_override ? &*m_runtime_override : nullptr;
         }
@@ -60,6 +60,12 @@ namespace frost {
         [[nodiscard]] std::span<const std::unique_ptr<Layer>> layers() const noexcept { return m_layers; }
 
     private:
+        enum class State : uint8_t {
+            Enabled,
+            DpmsOff,
+            Disabled,
+        };
+
         void sync_workspace_protocol();
         void on_frame();
         void on_request_state(const wlr_output_event_request_state* event);
@@ -75,8 +81,7 @@ namespace frost {
         std::vector<std::unique_ptr<Layer>> m_layers;
         Workspace* m_active_workspace = nullptr;
         WorkspaceAnimation m_animation;
-        bool m_config_disabled = false;
-        bool m_dpms_off = false;
+        State m_state = State::Enabled;
         std::optional<OutputConfig> m_file_config;
         std::optional<OutputConfig> m_runtime_override;
 

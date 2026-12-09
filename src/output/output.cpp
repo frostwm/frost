@@ -167,7 +167,7 @@ namespace frost {
     }
 
     void Output::sync_workspace_protocol() {
-        if (m_config_disabled) {
+        if (m_state == State::Disabled) {
             for (const auto& ws : m_workspaces) {
                 ws->set_protocol_group(nullptr);
             }
@@ -192,13 +192,30 @@ namespace frost {
     }
 
     void Output::apply_runtime_override(OutputConfig cfg) {
-        m_config_disabled = !cfg.enabled;
-        m_dpms_off = false;
-        if (m_config_disabled) {
+        m_state = cfg.enabled ? State::Enabled : State::Disabled;
+        if (m_state == State::Disabled) {
             m_layout_box = {};
         }
         m_runtime_override = std::move(cfg);
         sync_workspace_protocol();
+    }
+
+    bool Output::set_dpms(bool on, const OutputConfig* cfg) {
+        if (m_state == State::Disabled) {
+            return false;
+        }
+        const State target = on ? State::Enabled : State::DpmsOff;
+        if (m_state == target && is_enabled() == on) {
+            return false;
+        }
+        const State prev_state = m_state;
+        const bool was_enabled = is_enabled();
+        m_state = target;
+        if (!apply_config(cfg, false)) {
+            m_state = prev_state;
+            return false;
+        }
+        return is_enabled() != was_enabled;
     }
 
     void Output::sync_file_config(const OutputConfig* cfg) {
@@ -211,13 +228,13 @@ namespace frost {
     }
 
     bool Output::apply_config(const OutputConfig* cfg, bool initial) {
-        const bool prev_config_disabled = m_config_disabled;
-        const bool prev_dpms_off = m_dpms_off;
-        m_config_disabled = (cfg && !cfg->enabled);
-        if (m_config_disabled) {
-            m_dpms_off = false;
+        const State prev_state = m_state;
+        if (cfg && !cfg->enabled) {
+            m_state = State::Disabled;
+        } else if (m_state == State::Disabled) {
+            m_state = State::Enabled;
         }
-        const bool want_enabled = !m_config_disabled && !m_dpms_off;
+        const bool want_enabled = (m_state == State::Enabled);
         const float target_scale = cfg ? cfg->scale : 1.0f;
         const wl_output_transform target_transform = cfg ? cfg->transform : WL_OUTPUT_TRANSFORM_NORMAL;
 
@@ -258,7 +275,7 @@ namespace frost {
             const bool enable_changed = (m_wlr_output->enabled != want_enabled);
             if (!want_enabled) {
                 if (!enable_changed) {
-                    if (m_config_disabled) {
+                    if (m_state == State::Disabled) {
                         m_layout_box = {};
                     }
                     sync_workspace_protocol();
@@ -311,12 +328,11 @@ namespace frost {
                 return fallback_committed;
             }
             if (!initial) {
-                m_config_disabled = prev_config_disabled;
-                m_dpms_off = prev_dpms_off;
+                m_state = prev_state;
             }
             return false;
         }
-        if (m_config_disabled) {
+        if (m_state == State::Disabled) {
             m_layout_box = {};
         }
         if (!initial) {
@@ -326,14 +342,14 @@ namespace frost {
     }
 
     void Output::on_request_state(const wlr_output_event_request_state* event) {
-        if (m_config_disabled) {
+        if (m_state == State::Disabled) {
             return;
         }
         const bool was_enabled = is_enabled();
         if (wlr_output_commit_state(m_wlr_output, event->state)) {
             if (was_enabled != is_enabled()) {
                 if (is_enabled()) {
-                    m_dpms_off = false;
+                    m_state = State::Enabled;
                 }
                 m_compositor.on_output_enabled_changed(this);
                 return;

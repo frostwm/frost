@@ -362,23 +362,12 @@ namespace frost::output {
 
     void Manager::on_power_set_mode(wlr_output_power_v1_set_mode_event* event) {
         Output* output = from_wlr(event->output);
-        if (!output || output->is_config_disabled()) {
+        if (!output) {
             return;
         }
 
         const bool enable = (event->mode == ZWLR_OUTPUT_POWER_V1_MODE_ON);
-        const bool was_enabled = output->is_enabled();
-        const bool prev_dpms_off = output->is_dpms_off();
-        if (prev_dpms_off == !enable && was_enabled == enable) {
-            return;
-        }
-
-        output->set_dpms_off(!enable);
-        if (!output->apply_config(effective_config(output), false)) {
-            output->set_dpms_off(prev_dpms_off);
-            return;
-        }
-        if (output->is_enabled() != was_enabled) {
+        if (output->set_dpms(enable, effective_config(output))) {
             on_enabled_changed(output);
         }
     }
