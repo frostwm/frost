@@ -13,15 +13,19 @@ namespace frost::window {
         XWayland(const XWayland&) = delete;
         XWayland& operator=(const XWayland&) = delete;
 
+        [[nodiscard]] std::optional<pid_t> pid() const noexcept override;
         [[nodiscard]] wlr_surface* surface() const noexcept override;
-        [[nodiscard]] wlr_xwayland_surface* xwayland_surface() const noexcept override { return m_surface; }
+        [[nodiscard]] bool is_xwayland() const noexcept override { return true; }
+        [[nodiscard]] wlr_xwayland_surface* raw() const noexcept { return m_surface; }
         [[nodiscard]] bool is_modal() const noexcept override;
         void apply_resize(int w, int h) noexcept override;
+        [[nodiscard]] bool restack_native(const Window* prev) noexcept override;
         void close() noexcept override;
 
     protected:
+        void before_map() noexcept override;
+        void after_map() noexcept override;
         [[nodiscard]] std::pair<int, int> preferred_size() const noexcept override;
-        [[nodiscard]] scene::Tree* clip_target() const noexcept override { return m_subsurface_tree; }
         void apply_activated(bool activated) noexcept override;
         void apply_fullscreen(bool fullscreen) noexcept override;
         void apply_maximized(bool maximized) noexcept override;
@@ -33,7 +37,6 @@ namespace frost::window {
     private:
         void on_associate();
         void on_dissociate();
-        void on_map();
         void on_commit();
         void on_request_configure(wlr_xwayland_surface_configure_event* event);
         void on_request_activate();
@@ -47,7 +50,6 @@ namespace frost::window {
         void on_set_override_redirect();
 
         wlr_xwayland_surface* m_surface = nullptr;
-        scene::Tree* m_subsurface_tree = nullptr;
         bool m_hints_urgent = false;
 
         ListenerGroup m_listeners;

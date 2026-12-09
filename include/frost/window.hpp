@@ -63,10 +63,11 @@ namespace frost {
         [[nodiscard]] uint64_t id() const noexcept { return m_id; }
         [[nodiscard]] std::string_view title() const noexcept { return m_title; }
         [[nodiscard]] std::string_view app_id() const noexcept { return m_app_id; }
-        [[nodiscard]] std::optional<pid_t> pid() const noexcept;
+        [[nodiscard]] virtual std::optional<pid_t> pid() const noexcept;
         [[nodiscard]] scene::Tree* scene_tree() const noexcept { return m_scene_tree; }
+        [[nodiscard]] scene::Tree* clip_target() const noexcept { return m_subsurface_tree; }
         [[nodiscard]] virtual wlr_surface* surface() const noexcept = 0;
-        [[nodiscard]] virtual wlr_xwayland_surface* xwayland_surface() const noexcept { return nullptr; }
+        [[nodiscard]] virtual bool is_xwayland() const noexcept { return false; }
         [[nodiscard]] bool is_maximized() const noexcept { return m_maximized; }
         [[nodiscard]] bool is_fullscreen() const noexcept { return m_fullscreen; }
         [[nodiscard]] bool is_floating() const noexcept { return !m_fullscreen && !m_maximized && m_floating; }
@@ -131,10 +132,7 @@ namespace frost {
         void begin_resize(uint32_t edges, const wlr_box& grab_box) noexcept;
         virtual void apply_resize(int w, int h) noexcept = 0;
         void finish_resize() noexcept;
-        virtual void set_decoration(wlr_xdg_toplevel_decoration_v1* /*decoration*/) {}
-        virtual void set_dialog(wlr_xdg_dialog_v1* /*dialog*/) {}
-        void set_tag(const char* tag);
-        void set_description(const char* description);
+        [[nodiscard]] virtual bool restack_native(const Window* /*prev*/) noexcept { return false; }
         virtual void close() noexcept = 0;
 
     protected:
@@ -145,7 +143,13 @@ namespace frost {
         [[nodiscard]] scene::Tree* initial_parent_tree() const noexcept;
         void attach_scene_tree(scene::Tree* tree) noexcept;
         static void clamp_size(int& w, int& h, int min_w, int min_h, int max_w, int max_h) noexcept;
+        [[nodiscard]] static constexpr bool is_fixed_size(int min_w, int min_h, int max_w, int max_h) noexcept {
+            return (max_w > 0 && min_w == max_w) || (max_h > 0 && min_h == max_h);
+        }
+        [[nodiscard]] std::pair<int, int> anchored_resize_position(int w, int h) const noexcept;
         void on_map();
+        virtual void before_map() noexcept {}
+        virtual void after_map() noexcept {}
         void on_unmap();
         void finish_commit(int old_x, int old_y);
         void check_center() noexcept;
@@ -159,7 +163,6 @@ namespace frost {
 
         [[nodiscard]] virtual std::pair<int, int> preferred_size() const noexcept = 0;
         [[nodiscard]] virtual std::pair<int, int> geometry_offset() const noexcept { return {0, 0}; }
-        [[nodiscard]] virtual scene::Tree* clip_target() const noexcept { return m_scene_tree; }
         virtual void apply_activated(bool activated) noexcept = 0;
         virtual void apply_fullscreen(bool fullscreen) noexcept = 0;
         virtual void apply_maximized(bool /*maximized*/) noexcept {}
@@ -179,6 +182,7 @@ namespace frost {
         Compositor& m_compositor;
         WindowAnimation m_animation;
         scene::Tree* m_scene_tree = nullptr;
+        scene::Tree* m_subsurface_tree = nullptr;
         bool m_maximized = false;
         bool m_fullscreen = false;
         bool m_floating = false;
@@ -222,8 +226,6 @@ namespace frost {
         uint32_t m_workspace_id = 1;
         std::string m_title;
         std::string m_app_id;
-        std::string m_tag;
-        std::string m_description;
         wlr_ext_foreign_toplevel_handle_v1* m_ext_toplevel_handle = nullptr;
         Border m_border;
     };

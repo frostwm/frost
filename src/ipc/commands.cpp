@@ -115,7 +115,7 @@ namespace frost::ipc {
                 {"maximized", window->is_maximized()},
                 {"fullscreen", window->is_fullscreen()},
                 {"urgent", window->is_urgent()},
-                {"xwayland", window->xwayland_surface() != nullptr},
+                {"xwayland", window->is_xwayland()},
                 {"geometry", {{"x", box.x}, {"y", box.y}, {"width", box.width}, {"height", box.height}}},
             };
         }

@@ -13,14 +13,20 @@ namespace frost::window {
         Xdg(const Xdg&) = delete;
         Xdg& operator=(const Xdg&) = delete;
 
+        [[nodiscard]] static Xdg* try_from(wlr_xdg_toplevel* toplevel) noexcept {
+            return static_cast<Xdg*>(Window::try_from(toplevel));
+        }
+
         [[nodiscard]] wlr_surface* surface() const noexcept override;
         [[nodiscard]] bool is_modal() const noexcept override;
         [[nodiscard]] bool is_pending_center() const noexcept override { return m_pending_center_serial != 0; }
         [[nodiscard]] bool is_pending_move() const noexcept override { return m_pending_move_serial != 0; }
         void set_tiled_resizing(bool resizing) noexcept override;
         void set_bounds(int width, int height) noexcept override;
-        void set_decoration(wlr_xdg_toplevel_decoration_v1* decoration) override;
-        void set_dialog(wlr_xdg_dialog_v1* dialog) override;
+        void set_decoration(wlr_xdg_toplevel_decoration_v1* decoration);
+        void set_dialog(wlr_xdg_dialog_v1* dialog);
+        void set_tag(const char* tag);
+        void set_description(const char* description);
         void apply_resize(int w, int h) noexcept override;
         void close() noexcept override;
 
@@ -29,7 +35,6 @@ namespace frost::window {
         [[nodiscard]] std::pair<int, int> geometry_offset() const noexcept override {
             return {m_toplevel->base->geometry.x, m_toplevel->base->geometry.y};
         }
-        [[nodiscard]] scene::Tree* clip_target() const noexcept override { return m_subsurface_tree; }
         void apply_activated(bool activated) noexcept override;
         void apply_fullscreen(bool fullscreen) noexcept override;
         void apply_maximized(bool maximized) noexcept override;
@@ -60,9 +65,10 @@ namespace frost::window {
         void on_destroy_dialog();
 
         wlr_xdg_toplevel* m_toplevel = nullptr;
-        scene::Tree* m_subsurface_tree = nullptr;
         wlr_xdg_toplevel_decoration_v1* m_decoration = nullptr;
         wlr_xdg_dialog_v1* m_dialog = nullptr;
+        std::string m_tag;
+        std::string m_description;
         uint32_t m_resize_serial = 0;
         uint32_t m_pending_center_serial = 0;
         uint32_t m_pending_move_serial = 0;

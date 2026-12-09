@@ -28,6 +28,10 @@ namespace frost {
         class XWayland;
     }
 
+    namespace window {
+        class XWayland;
+    }
+
     namespace ui {
         class AnimatedOverlay;
         class ConfigNotification;
@@ -178,7 +182,7 @@ namespace frost {
         void create_popup(wlr_xdg_popup* popup);
         void create_popup(wlr_xwayland_surface* xsurface);
         void remove_popup(Popup* popup);
-        void recreate_as_popup(Window* window);
+        void recreate_as_popup(window::XWayland* window);
         void recreate_as_window(popup::XWayland* popup);
         void remove_output(Output* output) {
             if (m_output_manager) {

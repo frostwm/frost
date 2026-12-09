@@ -318,7 +318,7 @@ namespace frost {
                 ws = parent->workspace();
             } else if (m_surface->pid > 0) {
                 if (const Window* focused = m_compositor.focused_window();
-                    focused && focused->xwayland_surface() && focused->xwayland_surface()->pid == m_surface->pid) {
+                    focused && focused->is_xwayland() && focused->pid() == m_surface->pid) {
                     ws = focused->workspace();
                 }
             }

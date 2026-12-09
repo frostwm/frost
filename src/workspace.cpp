@@ -295,7 +295,7 @@ namespace frost {
         }
 
         scene::Node* prev = nullptr;
-        wlr_xwayland_surface* prev_xsurf = nullptr;
+        const Window* prev_native = nullptr;
         auto place_node = [&](scene::Node* node, bool advance_prev = true) {
             if (!prev) {
                 node->raise_to_top();
@@ -308,12 +308,8 @@ namespace frost {
         };
         auto place = [&](Window* w) {
             place_node(w->scene_tree(), w != top_fullscreen || !in_fullscreen_layer);
-            if (is_active_ws) {
-                if (auto* xsurf = w->xwayland_surface()) {
-                    wlr_xwayland_surface_restack(xsurf, prev_xsurf,
-                                                 prev_xsurf ? XCB_STACK_MODE_BELOW : XCB_STACK_MODE_ABOVE);
-                    prev_xsurf = xsurf;
-                }
+            if (is_active_ws && w->restack_native(prev_native)) {
+                prev_native = w;
             }
         };
 

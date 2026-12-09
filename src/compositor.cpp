@@ -300,7 +300,7 @@ namespace frost {
         auto* xdg_decoration_mgr = wlr_xdg_decoration_manager_v1_create(m_display);
         m_listeners.listen(&xdg_decoration_mgr->events.new_toplevel_decoration, [](void* data) {
             auto* decoration = static_cast<wlr_xdg_toplevel_decoration_v1*>(data);
-            if (auto* window = Window::try_from(decoration->toplevel)) {
+            if (auto* window = window::Xdg::try_from(decoration->toplevel)) {
                 window->set_decoration(decoration);
             }
         });
@@ -308,7 +308,7 @@ namespace frost {
         auto* xdg_dialog_mgr = wlr_xdg_wm_dialog_v1_create(m_display, 1);
         m_listeners.listen(&xdg_dialog_mgr->events.new_dialog, [](void* data) {
             auto* dialog = static_cast<wlr_xdg_dialog_v1*>(data);
-            if (auto* window = Window::try_from(dialog->xdg_toplevel)) {
+            if (auto* window = window::Xdg::try_from(dialog->xdg_toplevel)) {
                 window->set_dialog(dialog);
             }
         });
@@ -316,13 +316,13 @@ namespace frost {
         auto* xdg_tag_mgr = wlr_xdg_toplevel_tag_manager_v1_create(m_display, 1);
         m_listeners.listen(&xdg_tag_mgr->events.set_tag, [](void* data) {
             const auto* event = static_cast<wlr_xdg_toplevel_tag_manager_v1_set_tag_event*>(data);
-            if (auto* window = Window::try_from(event->toplevel)) {
+            if (auto* window = window::Xdg::try_from(event->toplevel)) {
                 window->set_tag(event->tag);
             }
         });
         m_listeners.listen(&xdg_tag_mgr->events.set_description, [](void* data) {
             const auto* event = static_cast<wlr_xdg_toplevel_tag_manager_v1_set_description_event*>(data);
-            if (auto* window = Window::try_from(event->toplevel)) {
+            if (auto* window = window::Xdg::try_from(event->toplevel)) {
                 window->set_description(event->description);
             }
         });
@@ -1175,11 +1175,11 @@ namespace frost {
         m_popups.push_back(std::make_unique<popup::XWayland>(*this, xsurface));
     }
 
-    void Compositor::recreate_as_popup(Window* window) {
+    void Compositor::recreate_as_popup(window::XWayland* window) {
         if (!window) {
             return;
         }
-        auto* xsurface = window->xwayland_surface();
+        auto* xsurface = window->raw();
         remove_window(window);
         if (xsurface) {
             create_popup(xsurface);

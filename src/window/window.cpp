@@ -65,7 +65,14 @@ namespace frost {
         }
     }
 
+    std::pair<int, int> Window::anchored_resize_position(int w, int h) const noexcept {
+        const int x = (m_resize_edges & WLR_EDGE_LEFT) ? (m_grab_box.x + m_grab_box.width - w) : m_grab_box.x;
+        const int y = (m_resize_edges & WLR_EDGE_TOP) ? (m_grab_box.y + m_grab_box.height - h) : m_grab_box.y;
+        return {x, y};
+    }
+
     void Window::on_map() {
+        before_map();
         log_debug("window mapped: '{}' [{}]", m_title, m_app_id);
         m_scene_tree->set_enabled(true);
 
@@ -83,6 +90,7 @@ namespace frost {
         } else {
             update_borders();
         }
+        after_map();
     }
 
     void Window::on_unmap() {
@@ -794,9 +802,6 @@ namespace frost {
     }
 
     std::optional<pid_t> Window::pid() const noexcept {
-        if (const auto* xsurf = xwayland_surface()) {
-            return xsurf->pid > 0 ? std::optional<pid_t>(xsurf->pid) : std::nullopt;
-        }
         if (const wlr_surface* surf = surface(); surf && surf->resource) {
             if (wl_client* client = wl_resource_get_client(surf->resource)) {
                 pid_t client_pid = 0;
@@ -881,24 +886,6 @@ namespace frost {
         m_app_id = app_id ? app_id : "";
         log_debug("window app_id updated: '{}' [{}]", m_title, m_app_id);
         update_foreign_toplevel();
-    }
-
-    void Window::set_tag(const char* tag) {
-        const std::string_view next = tag ? tag : "";
-        if (next == m_tag) {
-            return;
-        }
-        m_tag = next;
-        log_debug("window tag updated: '{}' [{}]", m_tag, m_app_id);
-    }
-
-    void Window::set_description(const char* description) {
-        const std::string_view next = description ? description : "";
-        if (next == m_description) {
-            return;
-        }
-        m_description = next;
-        log_debug("window description updated: '{}' [{}]", m_description, m_app_id);
     }
 
     void Window::on_set_parent() {

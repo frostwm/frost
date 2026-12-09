@@ -59,6 +59,10 @@ namespace frost::window {
         }
     }
 
+    std::optional<pid_t> XWayland::pid() const noexcept {
+        return m_surface->pid > 0 ? std::optional<pid_t>(m_surface->pid) : std::nullopt;
+    }
+
     wlr_surface* XWayland::surface() const noexcept {
         return m_surface->surface;
     }
@@ -73,6 +77,12 @@ namespace frost::window {
 
     std::pair<int, int> XWayland::preferred_size() const noexcept {
         return {static_cast<int>(m_surface->width), static_cast<int>(m_surface->height)};
+    }
+
+    bool XWayland::restack_native(const Window* prev) noexcept {
+        auto* prev_xsurf = (prev && prev->is_xwayland()) ? static_cast<const XWayland*>(prev)->m_surface : nullptr;
+        wlr_xwayland_surface_restack(m_surface, prev_xsurf, prev_xsurf ? XCB_STACK_MODE_BELOW : XCB_STACK_MODE_ABOVE);
+        return true;
     }
 
     void XWayland::close() noexcept {
@@ -120,14 +130,7 @@ namespace frost::window {
         if (const auto* hints = m_surface->size_hints) {
             clamp_size(w, h, hints->min_width, hints->min_height, hints->max_width, hints->max_height);
         }
-        int new_x = m_grab_box.x;
-        int new_y = m_grab_box.y;
-        if (m_resize_edges & WLR_EDGE_LEFT) {
-            new_x += (m_grab_box.width - w);
-        }
-        if (m_resize_edges & WLR_EDGE_TOP) {
-            new_y += (m_grab_box.height - h);
-        }
+        const auto [new_x, new_y] = anchored_resize_position(w, h);
         set_geometry({.x = new_x, .y = new_y, .width = w, .height = h});
     }
 
@@ -153,8 +156,7 @@ namespace frost::window {
             return true;
         }
         if (const auto* hints = m_surface->size_hints) {
-            if ((hints->max_width > 0 && hints->min_width == hints->max_width) ||
-                (hints->max_height > 0 && hints->min_height == hints->max_height)) {
+            if (is_fixed_size(hints->min_width, hints->min_height, hints->max_width, hints->max_height)) {
                 return true;
             }
         }
@@ -185,7 +187,7 @@ namespace frost::window {
         }
     }
 
-    void XWayland::on_map() {
+    void XWayland::before_map() noexcept {
         m_floating = wants_floating();
         m_placed = false;
         if (m_surface->fullscreen) {
@@ -219,8 +221,9 @@ namespace frost::window {
                 }
             }
         }
+    }
 
-        Window::on_map();
+    void XWayland::after_map() noexcept {
         m_hints_urgent = has_urgency_hint(m_surface);
         if (m_hints_urgent || m_surface->demands_attention) {
             notify_urgent();

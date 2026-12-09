@@ -1,9 +1,11 @@
 #include "frost/window/xdg.hpp"
 #include "frost/compositor.hpp"
+#include "frost/log.hpp"
 #include "frost/output.hpp"
 #include "frost/workspace.hpp"
 
 #include <algorithm>
+#include <string_view>
 
 namespace frost::window {
 
@@ -93,6 +95,24 @@ namespace frost::window {
         if (is_modal()) {
             on_modal_changed();
         }
+    }
+
+    void Xdg::set_tag(const char* tag) {
+        const std::string_view next = tag ? tag : "";
+        if (next == m_tag) {
+            return;
+        }
+        m_tag = next;
+        log_debug("window tag updated: '{}' [{}]", m_tag, app_id());
+    }
+
+    void Xdg::set_description(const char* description) {
+        const std::string_view next = description ? description : "";
+        if (next == m_description) {
+            return;
+        }
+        m_description = next;
+        log_debug("window description updated: '{}' [{}]", m_description, app_id());
     }
 
     void Xdg::close() noexcept {
@@ -201,8 +221,8 @@ namespace frost::window {
 
     bool Xdg::wants_floating() const noexcept {
         const auto& state = m_toplevel->current;
-        return m_toplevel->parent != nullptr || (state.max_width > 0 && state.min_width == state.max_width) ||
-               (state.max_height > 0 && state.min_height == state.max_height);
+        return m_toplevel->parent != nullptr ||
+               is_fixed_size(state.min_width, state.min_height, state.max_width, state.max_height);
     }
 
     void Xdg::on_commit() {
@@ -235,10 +255,7 @@ namespace frost::window {
         if (m_resize_edges != WLR_EDGE_NONE) {
             if (is_floating() && (m_resize_edges & (WLR_EDGE_LEFT | WLR_EDGE_TOP))) {
                 const wlr_box box = geometry_box();
-                const int x =
-                    (m_resize_edges & WLR_EDGE_LEFT) ? (m_grab_box.x + m_grab_box.width - box.width) : m_grab_box.x;
-                const int y =
-                    (m_resize_edges & WLR_EDGE_TOP) ? (m_grab_box.y + m_grab_box.height - box.height) : m_grab_box.y;
+                const auto [x, y] = anchored_resize_position(box.width, box.height);
                 set_position(x, y);
             }
             if (!m_resizing &&
