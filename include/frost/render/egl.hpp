@@ -51,27 +51,31 @@ namespace frost::render {
         bool khr_debug = false;
     };
 
-    struct EglContextState {
-        EGLDisplay prev_display = EGL_NO_DISPLAY;
-        EGLSurface prev_draw = EGL_NO_SURFACE;
-        EGLSurface prev_read = EGL_NO_SURFACE;
-        EGLContext prev_context = EGL_NO_CONTEXT;
-        bool switched = false;
-        bool ok = false;
-    };
-
     class EglContextGuard {
     public:
+        EglContextGuard() noexcept = default;
         explicit EglContextGuard(EGLDisplay display, EGLContext context) noexcept;
         ~EglContextGuard();
 
         EglContextGuard(const EglContextGuard&) = delete;
         EglContextGuard& operator=(const EglContextGuard&) = delete;
+        EglContextGuard(EglContextGuard&& other) noexcept;
+        EglContextGuard& operator=(EglContextGuard&& other) noexcept;
 
         [[nodiscard]] bool is_valid() const noexcept { return m_state.ok; }
+        void release() noexcept;
 
     private:
-        EglContextState m_state{};
+        struct State {
+            EGLDisplay prev_display = EGL_NO_DISPLAY;
+            EGLSurface prev_draw = EGL_NO_SURFACE;
+            EGLSurface prev_read = EGL_NO_SURFACE;
+            EGLContext prev_context = EGL_NO_CONTEXT;
+            bool switched = false;
+            bool ok = false;
+        };
+
+        State m_state{};
     };
 
     class Egl {
@@ -93,8 +97,6 @@ namespace frost::render {
         [[nodiscard]] const EglProcs& procs() const noexcept { return m_procs; }
 
         [[nodiscard]] EglContextGuard make_current() const noexcept { return EglContextGuard(m_display, m_context); }
-        [[nodiscard]] bool push_context(EglContextState& state) const noexcept;
-        void pop_context(EglContextState& state) const noexcept;
 
         [[nodiscard]] EGLImageKHR create_dmabuf_image(const wlr_dmabuf_attributes& attribs,
                                                       wlr_color_encoding encoding = WLR_COLOR_ENCODING_NONE,

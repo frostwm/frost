@@ -10,7 +10,9 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <memory>
 #include <type_traits>
+#include <utility>
 
 namespace frost::render {
 
@@ -132,7 +134,7 @@ namespace frost::render {
             return 2;
         }
 
-        void add_dirty_clipped(pixman_region32_t& dirty, const wlr_box& box, const pixman_region32_t* clip, int fb_w,
+        void add_dirty_clipped(PixmanRegion& dirty, const wlr_box& box, const pixman_region32_t* clip, int fb_w,
                                int fb_h) noexcept {
             const int x1 = std::clamp(box.x, 0, fb_w);
             const int y1 = std::clamp(box.y, 0, fb_h);
@@ -142,15 +144,13 @@ namespace frost::render {
                 return;
             }
             if (!clip) {
-                pixman_region32_union_rect(&dirty, &dirty, x1, y1, static_cast<unsigned>(x2 - x1),
+                pixman_region32_union_rect(dirty.get(), dirty.get(), x1, y1, static_cast<unsigned>(x2 - x1),
                                            static_cast<unsigned>(y2 - y1));
                 return;
             }
-            pixman_region32_t tmp;
-            pixman_region32_init_rect(&tmp, x1, y1, static_cast<unsigned>(x2 - x1), static_cast<unsigned>(y2 - y1));
-            pixman_region32_intersect(&tmp, &tmp, const_cast<pixman_region32_t*>(clip));
-            pixman_region32_union(&dirty, &dirty, &tmp);
-            pixman_region32_fini(&tmp);
+            PixmanRegion tmp(x1, y1, x2 - x1, y2 - y1);
+            pixman_region32_intersect(tmp.get(), tmp.get(), const_cast<pixman_region32_t*>(clip));
+            pixman_region32_union(dirty.get(), dirty.get(), tmp.get());
         }
 
         [[nodiscard]] float gamma22_channel_to_linear(float v) noexcept {
@@ -252,6 +252,19 @@ namespace frost::render {
         return true;
     }
 
+    Pass::~Pass() {
+        ctx_guard.release();
+        if (color_transform) {
+            wlr_color_transform_unref(color_transform);
+        }
+        if (signal_timeline) {
+            wlr_drm_syncobj_timeline_unref(signal_timeline);
+        }
+        if (buffer) {
+            wlr_buffer_unlock(buffer);
+        }
+    }
+
     Pass* Pass::from_wlr(wlr_render_pass* wlr_pass) noexcept {
         if (!wlr_pass || wlr_pass->impl != &k_pass_impl) {
             return nullptr;
@@ -264,34 +277,28 @@ namespace frost::render {
             return nullptr;
         }
 
-        EglContextState ctx_state{};
-        if (!renderer.egl().push_context(ctx_state)) {
+        EglContextGuard ctx_guard = renderer.egl().make_current();
+        if (!ctx_guard.is_valid()) {
             return nullptr;
         }
 
         RenderTarget* target = renderer.get_or_create_target(buffer);
         if (!target) {
-            renderer.egl().pop_context(ctx_state);
             return nullptr;
         }
 
-        auto* pass = new Pass();
+        auto pass = std::make_unique<Pass>();
         wlr_render_pass_init(&pass->base, &k_pass_impl);
         pass->renderer = &renderer;
         pass->buffer = wlr_buffer_lock(buffer);
         pass->target = target;
         pass->width = buffer->width;
         pass->height = buffer->height;
-        pass->ctx_state = ctx_state;
-        pixman_region32_init(&pass->dirty);
+        pass->ctx_guard = std::move(ctx_guard);
 
         if (options) {
             if (options->color_transform) {
                 if (renderer.shaders().output_encode().program == 0 || !target->ensure_linear_fbo()) {
-                    renderer.egl().pop_context(pass->ctx_state);
-                    wlr_buffer_unlock(pass->buffer);
-                    pixman_region32_fini(&pass->dirty);
-                    delete pass;
                     return nullptr;
                 }
                 pass->color_transform = wlr_color_transform_ref(options->color_transform);
@@ -311,7 +318,7 @@ namespace frost::render {
             target->release_linear_fbo();
         }
 
-        return pass;
+        return pass.release();
     }
 
     void Pass::add_rect(const wlr_render_rect_options& options, const RoundClip* round_clip) {
@@ -500,7 +507,7 @@ namespace frost::render {
         bool ok = !failed;
 
         if (ok && renderer && target) {
-            if (use_linear && color_transform && pixman_region32_not_empty(&dirty)) {
+            if (use_linear && color_transform && dirty.not_empty()) {
                 const GLuint lut_3d = renderer->color_luts().get_or_create(color_transform);
                 const auto& enc = renderer->shaders().output_encode();
                 if (lut_3d != 0 && enc.program != 0) {
@@ -524,7 +531,7 @@ namespace frost::render {
                     glBindTexture(GL_TEXTURE_2D, target->linear_tex);
                     glActiveTexture(GL_TEXTURE1);
                     glBindTexture(GL_TEXTURE_3D, lut_3d);
-                    draw_clipped(*renderer, &dirty, width, height);
+                    draw_clipped(*renderer, dirty.get(), width, height);
                     glBindTexture(GL_TEXTURE_3D, 0);
                     glActiveTexture(GL_TEXTURE0);
                     glBindTexture(GL_TEXTURE_2D, 0);
@@ -582,24 +589,6 @@ namespace frost::render {
             renderer->check_gpu_reset();
         }
 
-        if (renderer) {
-            renderer->egl().pop_context(ctx_state);
-        }
-
-        if (color_transform) {
-            wlr_color_transform_unref(color_transform);
-            color_transform = nullptr;
-        }
-        if (signal_timeline) {
-            wlr_drm_syncobj_timeline_unref(signal_timeline);
-            signal_timeline = nullptr;
-        }
-        if (buffer) {
-            wlr_buffer_unlock(buffer);
-            buffer = nullptr;
-        }
-
-        pixman_region32_fini(&dirty);
         delete this;
         return ok;
     }

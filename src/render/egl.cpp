@@ -10,6 +10,7 @@
 #include <array>
 #include <cstdlib>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 namespace frost::render {
@@ -146,57 +147,55 @@ namespace frost::render {
             }
         }
 
-        bool push_egl_context(EGLDisplay display, EGLContext context, EglContextState& state) noexcept {
-            state.prev_display = eglGetCurrentDisplay();
-            state.prev_draw = eglGetCurrentSurface(EGL_DRAW);
-            state.prev_read = eglGetCurrentSurface(EGL_READ);
-            state.prev_context = eglGetCurrentContext();
-            state.switched = false;
-            state.ok = false;
-            if (state.prev_display == display && state.prev_context == context && state.prev_draw == EGL_NO_SURFACE &&
-                state.prev_read == EGL_NO_SURFACE) {
-                state.ok = true;
-                return true;
-            }
-            if (eglMakeCurrent(display, EGL_NO_SURFACE, EGL_NO_SURFACE, context) == EGL_TRUE) {
-                state.switched = true;
-                state.ok = true;
-                return true;
-            }
-            return false;
-        }
-
-        void pop_egl_context(EglContextState& state) noexcept {
-            if (!state.switched) {
-                return;
-            }
-            state.switched = false;
-            if (state.prev_display != EGL_NO_DISPLAY) {
-                eglMakeCurrent(state.prev_display, state.prev_draw, state.prev_read, state.prev_context);
-            } else {
-                EGLDisplay cur = eglGetCurrentDisplay();
-                if (cur != EGL_NO_DISPLAY) {
-                    eglMakeCurrent(cur, EGL_NO_SURFACE, EGL_NO_SURFACE, EGL_NO_CONTEXT);
-                }
-            }
-        }
-
     }
 
     EglContextGuard::EglContextGuard(EGLDisplay display, EGLContext context) noexcept {
-        static_cast<void>(push_egl_context(display, context, m_state));
+        if (display == EGL_NO_DISPLAY || context == EGL_NO_CONTEXT) {
+            return;
+        }
+        m_state.prev_display = eglGetCurrentDisplay();
+        m_state.prev_draw = eglGetCurrentSurface(EGL_DRAW);
+        m_state.prev_read = eglGetCurrentSurface(EGL_READ);
+        m_state.prev_context = eglGetCurrentContext();
+        if (m_state.prev_display == display && m_state.prev_context == context && m_state.prev_draw == EGL_NO_SURFACE &&
+            m_state.prev_read == EGL_NO_SURFACE) {
+            m_state.ok = true;
+            return;
+        }
+        if (eglMakeCurrent(display, EGL_NO_SURFACE, EGL_NO_SURFACE, context) == EGL_TRUE) {
+            m_state.switched = true;
+            m_state.ok = true;
+        }
     }
 
     EglContextGuard::~EglContextGuard() {
-        pop_egl_context(m_state);
+        release();
     }
 
-    bool Egl::push_context(EglContextState& state) const noexcept {
-        return push_egl_context(m_display, m_context, state);
+    EglContextGuard::EglContextGuard(EglContextGuard&& other) noexcept
+        : m_state(std::exchange(other.m_state, State{})) {}
+
+    EglContextGuard& EglContextGuard::operator=(EglContextGuard&& other) noexcept {
+        if (this != &other) {
+            release();
+            m_state = std::exchange(other.m_state, State{});
+        }
+        return *this;
     }
 
-    void Egl::pop_context(EglContextState& state) const noexcept {
-        pop_egl_context(state);
+    void EglContextGuard::release() noexcept {
+        const State prev = std::exchange(m_state, State{});
+        if (!prev.switched) {
+            return;
+        }
+        if (prev.prev_display != EGL_NO_DISPLAY) {
+            eglMakeCurrent(prev.prev_display, prev.prev_draw, prev.prev_read, prev.prev_context);
+        } else {
+            EGLDisplay cur = eglGetCurrentDisplay();
+            if (cur != EGL_NO_DISPLAY) {
+                eglMakeCurrent(cur, EGL_NO_SURFACE, EGL_NO_SURFACE, EGL_NO_CONTEXT);
+            }
+        }
     }
 
     Egl::~Egl() {

@@ -1,4 +1,5 @@
 #include "frost/scene/graph.hpp"
+#include "frost/util.hpp"
 
 #include <algorithm>
 #include <memory>
@@ -130,11 +131,9 @@ namespace frost::scene {
                 m_buffer->set_enabled(mapped);
 
                 if (use_damage && buf) {
-                    pixman_region32_t damage;
-                    pixman_region32_init(&damage);
-                    wlr_surface_get_effective_damage(m_surface, &damage);
-                    m_buffer->set_buffer(buf, &damage);
-                    pixman_region32_fini(&damage);
+                    PixmanRegion damage;
+                    wlr_surface_get_effective_damage(m_surface, damage.get());
+                    m_buffer->set_buffer(buf, damage.get());
                 } else {
                     m_buffer->set_buffer(buf, nullptr);
                 }

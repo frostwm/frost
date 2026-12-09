@@ -1,6 +1,7 @@
 #include "frost/render/pass.hpp"
 #include "frost/scene/graph.hpp"
 #include "frost/scene.hpp"
+#include "frost/util.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -28,30 +29,8 @@ namespace frost::scene {
             bool clipped = false;
             bool has_opaque = false;
             bool fully_opaque = false;
-            pixman_region32_t opaque_phys{};
-            pixman_region32_t visible_damage{};
-
-            RenderItem() noexcept {
-                pixman_region32_init(&opaque_phys);
-                pixman_region32_init(&visible_damage);
-            }
-            ~RenderItem() {
-                pixman_region32_fini(&opaque_phys);
-                pixman_region32_fini(&visible_damage);
-            }
-            RenderItem(const RenderItem&) = delete;
-            RenderItem& operator=(const RenderItem&) = delete;
-            RenderItem(RenderItem&& other) noexcept
-                : is_rect(other.is_rect), is_border(other.is_border), rect(other.rect), buffer(other.buffer),
-                  texture(other.texture), dst_box(other.dst_box), inner_box(other.inner_box),
-                  outer_radius(other.outer_radius), inner_radius(other.inner_radius), corner_power(other.corner_power),
-                  src_box(other.src_box), clip_phys(other.clip_phys), round_clip(other.round_clip),
-                  clipped(other.clipped), has_opaque(other.has_opaque), fully_opaque(other.fully_opaque) {
-                pixman_region32_init(&opaque_phys);
-                pixman_region32_init(&visible_damage);
-                pixman_region32_copy(&opaque_phys, &other.opaque_phys);
-                pixman_region32_copy(&visible_damage, &other.visible_damage);
-            }
+            PixmanRegion opaque_phys;
+            PixmanRegion visible_damage;
         };
 
         [[nodiscard]] wlr_box scale_box_outward(const wlr_box& box, float scale) noexcept {
@@ -90,13 +69,9 @@ namespace frost::scene {
             if (box.width <= 0 || box.height <= 0) {
                 return false;
             }
-            pixman_region32_t rem;
-            pixman_region32_init_rect(&rem, box.x, box.y, static_cast<unsigned>(box.width),
-                                      static_cast<unsigned>(box.height));
-            pixman_region32_subtract(&rem, &rem, const_cast<pixman_region32_t*>(region));
-            const bool covered = !pixman_region32_not_empty(&rem);
-            pixman_region32_fini(&rem);
-            return covered;
+            PixmanRegion rem(box);
+            pixman_region32_subtract(rem.get(), rem.get(), const_cast<pixman_region32_t*>(region));
+            return !rem.not_empty();
         }
 
         void subtract_rounded_corners(pixman_region32_t* region, const wlr_box& box, float radius) noexcept {
@@ -108,14 +83,13 @@ namespace frost::scene {
                 return;
             }
             const auto ur = static_cast<unsigned>(r);
-            pixman_region32_t corners;
-            pixman_region32_init(&corners);
-            pixman_region32_union_rect(&corners, &corners, box.x, box.y, ur, ur);
-            pixman_region32_union_rect(&corners, &corners, box.x + box.width - r, box.y, ur, ur);
-            pixman_region32_union_rect(&corners, &corners, box.x, box.y + box.height - r, ur, ur);
-            pixman_region32_union_rect(&corners, &corners, box.x + box.width - r, box.y + box.height - r, ur, ur);
-            pixman_region32_subtract(region, region, &corners);
-            pixman_region32_fini(&corners);
+            PixmanRegion corners;
+            pixman_region32_union_rect(corners.get(), corners.get(), box.x, box.y, ur, ur);
+            pixman_region32_union_rect(corners.get(), corners.get(), box.x + box.width - r, box.y, ur, ur);
+            pixman_region32_union_rect(corners.get(), corners.get(), box.x, box.y + box.height - r, ur, ur);
+            pixman_region32_union_rect(corners.get(), corners.get(), box.x + box.width - r, box.y + box.height - r, ur,
+                                       ur);
+            pixman_region32_subtract(region, region, corners.get());
         }
 
         [[nodiscard]] wlr_box round_clip_bounds(const RoundClip& rc) noexcept {
@@ -147,11 +121,8 @@ namespace frost::scene {
         }
 
         void clip_opaque_to_round_box(pixman_region32_t* opaque, const wlr_box& box, float radius) noexcept {
-            pixman_region32_t rc_reg;
-            pixman_region32_init_rect(&rc_reg, box.x, box.y, static_cast<unsigned>(std::max(0, box.width)),
-                                      static_cast<unsigned>(std::max(0, box.height)));
-            pixman_region32_intersect(opaque, opaque, &rc_reg);
-            pixman_region32_fini(&rc_reg);
+            PixmanRegion rc_reg(box);
+            pixman_region32_intersect(opaque, opaque, rc_reg.get());
             subtract_rounded_corners(opaque, box, radius);
         }
 
@@ -348,15 +319,15 @@ namespace frost::scene {
                 item.has_opaque = r->color()[3] >= 1.0f;
                 item.fully_opaque = item.has_opaque;
                 if (item.has_opaque && item.dst_box.width > 0 && item.dst_box.height > 0) {
-                    pixman_region32_union_rect(&item.opaque_phys, &item.opaque_phys, item.dst_box.x, item.dst_box.y,
-                                               static_cast<unsigned>(item.dst_box.width),
+                    pixman_region32_union_rect(item.opaque_phys.get(), item.opaque_phys.get(), item.dst_box.x,
+                                               item.dst_box.y, static_cast<unsigned>(item.dst_box.width),
                                                static_cast<unsigned>(item.dst_box.height));
                 }
                 if (eff_round && eff_round->radius > 0.0f) {
                     item.round_clip = make_render_round_clip(*eff_round, out_box, scale, transform, eff_px_w, eff_px_h);
                     if (item.has_opaque) {
-                        clip_opaque_to_round_clip(&item.opaque_phys, *item.round_clip);
-                        item.has_opaque = pixman_region32_not_empty(&item.opaque_phys);
+                        clip_opaque_to_round_clip(item.opaque_phys.get(), *item.round_clip);
+                        item.has_opaque = item.opaque_phys.not_empty();
                         item.fully_opaque = false;
                     }
                 }
@@ -400,31 +371,23 @@ namespace frost::scene {
                     const wlr_surface* s = b->surface();
                     if (pixman_region32_not_empty(const_cast<pixman_region32_t*>(&s->opaque_region)) &&
                         s->current.width == full_lbox.width && s->current.height == full_lbox.height) {
-                        pixman_region32_t op;
-                        pixman_region32_init(&op);
-                        pixman_region32_copy(&op, const_cast<pixman_region32_t*>(&s->opaque_region));
-                        pixman_region32_translate(&op, full_local.x, full_local.y);
+                        PixmanRegion op;
+                        pixman_region32_copy(op.get(), const_cast<pixman_region32_t*>(&s->opaque_region));
+                        pixman_region32_translate(op.get(), full_local.x, full_local.y);
                         if (clipped) {
-                            pixman_region32_t c_reg;
-                            pixman_region32_init_rect(&c_reg, vis.x - out_box.x, vis.y - out_box.y,
-                                                      static_cast<unsigned>(vis.width),
-                                                      static_cast<unsigned>(vis.height));
-                            pixman_region32_intersect(&op, &op, &c_reg);
-                            pixman_region32_fini(&c_reg);
+                            PixmanRegion c_reg(vis.x - out_box.x, vis.y - out_box.y, vis.width, vis.height);
+                            pixman_region32_intersect(op.get(), op.get(), c_reg.get());
                         }
-                        pixman_region32_t op_scaled;
-                        pixman_region32_init(&op_scaled);
-                        scale_region_inward(&op_scaled, &op, scale);
-                        wlr_region_transform(&item.opaque_phys, &op_scaled, wlr_output_transform_invert(transform),
-                                             eff_px_w, eff_px_h);
-                        pixman_region32_fini(&op_scaled);
-                        pixman_region32_fini(&op);
+                        PixmanRegion op_scaled;
+                        scale_region_inward(op_scaled.get(), op.get(), scale);
+                        wlr_region_transform(item.opaque_phys.get(), op_scaled.get(),
+                                             wlr_output_transform_invert(transform), eff_px_w, eff_px_h);
                         if (item.round_clip) {
-                            clip_opaque_to_round_clip(&item.opaque_phys, *item.round_clip);
+                            clip_opaque_to_round_clip(item.opaque_phys.get(), *item.round_clip);
                         }
-                        item.has_opaque = pixman_region32_not_empty(&item.opaque_phys);
-                        item.fully_opaque =
-                            !item.round_clip && item.has_opaque && region_covers_box(&item.opaque_phys, item.dst_box);
+                        item.has_opaque = item.opaque_phys.not_empty();
+                        item.fully_opaque = !item.round_clip && item.has_opaque &&
+                                            region_covers_box(item.opaque_phys.get(), item.dst_box);
                     }
                 }
 
@@ -943,27 +906,23 @@ namespace frost::scene {
             return false;
         }
 
-        pixman_region32_t commit_damage;
-        pixman_region32_init(&commit_damage);
-        pixman_region32_copy(&commit_damage, &m_damage_ring.current);
+        PixmanRegion commit_damage;
+        pixman_region32_copy(commit_damage.get(), &m_damage_ring.current);
 
-        pixman_region32_t frame_damage;
-        pixman_region32_init(&frame_damage);
-        wlr_damage_ring_rotate_buffer(&m_damage_ring, buffer, &frame_damage);
+        PixmanRegion frame_damage;
+        wlr_damage_ring_rotate_buffer(&m_damage_ring, buffer, frame_damage.get());
 
         if (m_force_damage) {
             m_force_damage = false;
-            pixman_region32_union_rect(&frame_damage, &frame_damage, 0, 0, static_cast<unsigned>(buffer->width),
-                                       static_cast<unsigned>(buffer->height));
-            pixman_region32_union_rect(&commit_damage, &commit_damage, 0, 0, static_cast<unsigned>(buffer->width),
-                                       static_cast<unsigned>(buffer->height));
+            pixman_region32_union_rect(frame_damage.get(), frame_damage.get(), 0, 0,
+                                       static_cast<unsigned>(buffer->width), static_cast<unsigned>(buffer->height));
+            pixman_region32_union_rect(commit_damage.get(), commit_damage.get(), 0, 0,
+                                       static_cast<unsigned>(buffer->width), static_cast<unsigned>(buffer->height));
         }
 
-        pixman_region32_t buf_bounds;
-        pixman_region32_init_rect(&buf_bounds, 0, 0, static_cast<unsigned>(buffer->width),
-                                  static_cast<unsigned>(buffer->height));
-        pixman_region32_intersect(&frame_damage, &frame_damage, &buf_bounds);
-        pixman_region32_intersect(&commit_damage, &commit_damage, &buf_bounds);
+        PixmanRegion buf_bounds(0, 0, buffer->width, buffer->height);
+        pixman_region32_intersect(frame_damage.get(), frame_damage.get(), buf_bounds.get());
+        pixman_region32_intersect(commit_damage.get(), commit_damage.get(), buf_bounds.get());
 
         for (auto& item : items) {
             if (!item.is_rect && item.buffer) {
@@ -975,12 +934,11 @@ namespace frost::scene {
             }
         }
 
-        pixman_region32_t remaining;
-        pixman_region32_init(&remaining);
-        pixman_region32_copy(&remaining, &frame_damage);
+        PixmanRegion remaining;
+        pixman_region32_copy(remaining.get(), frame_damage.get());
 
         for (auto it = items.rbegin(); it != items.rend(); ++it) {
-            if (!pixman_region32_not_empty(&remaining)) {
+            if (!remaining.not_empty()) {
                 break;
             }
             if (!it->is_rect && !it->texture) {
@@ -990,25 +948,19 @@ namespace frost::scene {
             if (clip_box.width <= 0 || clip_box.height <= 0) {
                 continue;
             }
-            pixman_region32_t item_bounds;
-            pixman_region32_init_rect(&item_bounds, clip_box.x, clip_box.y, static_cast<unsigned>(clip_box.width),
-                                      static_cast<unsigned>(clip_box.height));
+            PixmanRegion item_bounds(clip_box);
             if (it->is_border && it->inner_box.width > 2 && it->inner_box.height > 2) {
-                pixman_region32_t hollow;
-                pixman_region32_init_rect(&hollow, it->inner_box.x + 1, it->inner_box.y + 1,
-                                          static_cast<unsigned>(it->inner_box.width - 2),
-                                          static_cast<unsigned>(it->inner_box.height - 2));
+                PixmanRegion hollow(it->inner_box.x + 1, it->inner_box.y + 1, it->inner_box.width - 2,
+                                    it->inner_box.height - 2);
                 if (it->inner_radius > 0.0f) {
-                    subtract_rounded_corners(&hollow, it->inner_box, it->inner_radius);
+                    subtract_rounded_corners(hollow.get(), it->inner_box, it->inner_radius);
                 }
-                pixman_region32_subtract(&item_bounds, &item_bounds, &hollow);
-                pixman_region32_fini(&hollow);
+                pixman_region32_subtract(item_bounds.get(), item_bounds.get(), hollow.get());
             }
-            pixman_region32_intersect(&it->visible_damage, &remaining, &item_bounds);
-            pixman_region32_fini(&item_bounds);
+            pixman_region32_intersect(it->visible_damage.get(), remaining.get(), item_bounds.get());
 
-            if (it->has_opaque && pixman_region32_not_empty(&it->opaque_phys)) {
-                pixman_region32_subtract(&remaining, &remaining, &it->opaque_phys);
+            if (it->has_opaque && it->opaque_phys.not_empty()) {
+                pixman_region32_subtract(remaining.get(), remaining.get(), it->opaque_phys.get());
             }
         }
 
@@ -1035,28 +987,24 @@ namespace frost::scene {
             pass = wlr_renderer_begin_buffer_pass(m_output->renderer, buffer, &pass_opts);
         }
         if (!pass) {
-            pixman_region32_fini(&remaining);
-            pixman_region32_fini(&buf_bounds);
-            pixman_region32_fini(&frame_damage);
-            pixman_region32_fini(&commit_damage);
             wlr_buffer_unlock(buffer);
             rollback_gamma();
             damage_whole();
             return false;
         }
 
-        if (pixman_region32_not_empty(&remaining)) {
+        if (remaining.not_empty()) {
             wlr_render_rect_options bg{};
             bg.box = {.x = 0, .y = 0, .width = buffer->width, .height = buffer->height};
             bg.color = {.r = 0.0f, .g = 0.0f, .b = 0.0f, .a = 1.0f};
-            bg.clip = &remaining;
+            bg.clip = remaining.get();
             bg.blend_mode = WLR_RENDER_BLEND_MODE_NONE;
             wlr_render_pass_add_rect(pass, &bg);
         }
 
         auto* frost_pass = render::Pass::from_wlr(pass);
         for (auto& item : items) {
-            if (!pixman_region32_not_empty(&item.visible_damage)) {
+            if (!item.visible_damage.not_empty()) {
                 continue;
             }
             if (item.is_border && item.rect) {
@@ -1066,7 +1014,7 @@ namespace frost::scene {
                         .outer_box = item.dst_box,
                         .inner_box = item.inner_box,
                         .color = {.r = c[0], .g = c[1], .b = c[2], .a = c[3]},
-                        .clip = &item.visible_damage,
+                        .clip = item.visible_damage.get(),
                         .outer_radius = item.outer_radius,
                         .inner_radius = item.inner_radius,
                         .power = item.corner_power,
@@ -1078,7 +1026,7 @@ namespace frost::scene {
                 wlr_render_rect_options ropts{};
                 ropts.box = item.dst_box;
                 ropts.color = {.r = c[0], .g = c[1], .b = c[2], .a = c[3]};
-                ropts.clip = &item.visible_damage;
+                ropts.clip = item.visible_damage.get();
                 ropts.blend_mode = (c[3] >= 1.0f && !item.round_clip) ? WLR_RENDER_BLEND_MODE_NONE
                                                                       : WLR_RENDER_BLEND_MODE_PREMULTIPLIED;
                 if (frost_pass && item.round_clip) {
@@ -1095,7 +1043,7 @@ namespace frost::scene {
                     .src_box = item.src_box,
                     .dst_box = item.dst_box,
                     .alpha = &alpha,
-                    .clip = &item.visible_damage,
+                    .clip = item.visible_damage.get(),
                     .transform = wlr_output_transform_compose(wlr_output_transform_invert(item.buffer->transform()),
                                                               m_output->transform),
                     .filter_mode = item.buffer->filter_mode(),
@@ -1126,48 +1074,43 @@ namespace frost::scene {
                     }
                 };
 
-                if (item.has_opaque && pixman_region32_not_empty(&item.opaque_phys)) {
-                    pixman_region32_t opaque_part;
-                    pixman_region32_t translucent_part;
-                    pixman_region32_init(&opaque_part);
-                    pixman_region32_init(&translucent_part);
-                    pixman_region32_intersect(&opaque_part, &item.visible_damage, &item.opaque_phys);
-                    pixman_region32_subtract(&translucent_part, &item.visible_damage, &item.opaque_phys);
+                if (item.has_opaque && item.opaque_phys.not_empty()) {
+                    PixmanRegion opaque_part;
+                    PixmanRegion translucent_part;
+                    pixman_region32_intersect(opaque_part.get(), item.visible_damage.get(), item.opaque_phys.get());
+                    pixman_region32_subtract(translucent_part.get(), item.visible_damage.get(), item.opaque_phys.get());
 
-                    if (pixman_region32_not_empty(&opaque_part)) {
-                        topts.clip = &opaque_part;
+                    if (opaque_part.not_empty()) {
+                        topts.clip = opaque_part.get();
                         topts.blend_mode = WLR_RENDER_BLEND_MODE_NONE;
                         draw_tex(nullptr);
                         topts.wait_timeline = nullptr;
                         topts.wait_point = 0;
                     }
-                    if (pixman_region32_not_empty(&translucent_part)) {
-                        topts.clip = &translucent_part;
+                    if (translucent_part.not_empty()) {
+                        topts.clip = translucent_part.get();
                         topts.blend_mode = WLR_RENDER_BLEND_MODE_PREMULTIPLIED;
                         draw_tex(rc);
                     }
-                    pixman_region32_fini(&opaque_part);
-                    pixman_region32_fini(&translucent_part);
                 } else {
                     draw_tex(rc);
                 }
             }
         }
 
-        wlr_output_add_software_cursors_to_render_pass(m_output, pass, &frame_damage);
+        wlr_output_add_software_cursors_to_render_pass(m_output, pass, frame_damage.get());
 
         const bool submitted = wlr_render_pass_submit(pass);
         if (submitted) {
             wlr_output_state_set_buffer(state, buffer);
-            wlr_output_state_set_damage(state, &commit_damage);
+            wlr_output_state_set_damage(state, commit_damage.get());
             if (use_explicit_sync) {
                 m_in_point = next_in_point;
                 wlr_output_state_set_wait_timeline(state, m_in_timeline, m_in_point);
                 wlr_output_state_set_signal_timeline(state, m_out_timeline, ++m_out_point);
                 m_pending_out_point = m_out_point;
                 for (const auto& item : items) {
-                    if (!item.is_rect && item.buffer && item.texture &&
-                        pixman_region32_not_empty(const_cast<pixman_region32_t*>(&item.visible_damage))) {
+                    if (!item.is_rect && item.buffer && item.texture && item.visible_damage.not_empty()) {
                         if (wlr_surface* surf = item.buffer->surface()) {
                             if (auto* sync_state = wlr_linux_drm_syncobj_v1_get_surface_state(surf)) {
                                 wlr_linux_drm_syncobj_v1_state_add_release_point(sync_state, m_in_timeline, m_in_point,
@@ -1185,10 +1128,6 @@ namespace frost::scene {
             damage_whole();
         }
 
-        pixman_region32_fini(&remaining);
-        pixman_region32_fini(&buf_bounds);
-        pixman_region32_fini(&frame_damage);
-        pixman_region32_fini(&commit_damage);
         wlr_buffer_unlock(buffer);
         return submitted;
     }
@@ -1212,19 +1151,15 @@ namespace frost::scene {
         std::vector<FrameDoneEntry> entries;
         collect_frame_done_entries(m_scene.root(), out_box, entries);
 
-        pixman_region32_t occluded;
-        pixman_region32_init(&occluded);
+        PixmanRegion occluded;
 
         for (auto it = entries.rbegin(); it != entries.rend(); ++it) {
             if (it->opaque_rect) {
-                pixman_region32_t rect_reg;
-                pixman_region32_init_rect(&rect_reg, it->vis.x, it->vis.y, static_cast<unsigned>(it->vis.width),
-                                          static_cast<unsigned>(it->vis.height));
+                PixmanRegion rect_reg(it->vis);
                 if (it->round_clip && it->round_clip->radius > 0.0f) {
-                    clip_opaque_to_round_clip(&rect_reg, *it->round_clip);
+                    clip_opaque_to_round_clip(rect_reg.get(), *it->round_clip);
                 }
-                pixman_region32_union(&occluded, &occluded, &rect_reg);
-                pixman_region32_fini(&rect_reg);
+                pixman_region32_union(occluded.get(), occluded.get(), rect_reg.get());
                 continue;
             }
             const Buffer* b = it->buffer;
@@ -1233,14 +1168,9 @@ namespace frost::scene {
             }
             const bool is_primary = !b->primary_output() || b->primary_output() == m_output;
             if (is_primary) {
-                pixman_region32_t vis_reg;
-                pixman_region32_init_rect(&vis_reg, it->vis.x, it->vis.y, static_cast<unsigned>(it->vis.width),
-                                          static_cast<unsigned>(it->vis.height));
-                pixman_region32_subtract(&vis_reg, &vis_reg, &occluded);
-                const bool visible = pixman_region32_not_empty(&vis_reg);
-                pixman_region32_fini(&vis_reg);
-
-                if (visible) {
+                PixmanRegion vis_reg(it->vis);
+                pixman_region32_subtract(vis_reg.get(), vis_reg.get(), occluded.get());
+                if (vis_reg.not_empty()) {
                     wlr_surface_send_frame_done(b->surface(), when);
                 }
             }
@@ -1249,25 +1179,18 @@ namespace frost::scene {
                 const wlr_surface* s = b->surface();
                 if (pixman_region32_not_empty(const_cast<pixman_region32_t*>(&s->opaque_region)) &&
                     s->current.width == b->effective_width() && s->current.height == b->effective_height()) {
-                    pixman_region32_t op;
-                    pixman_region32_init(&op);
-                    pixman_region32_copy(&op, const_cast<pixman_region32_t*>(&s->opaque_region));
-                    pixman_region32_translate(&op, it->origin_x, it->origin_y);
-                    pixman_region32_t clip_r;
-                    pixman_region32_init_rect(&clip_r, it->vis.x, it->vis.y, static_cast<unsigned>(it->vis.width),
-                                              static_cast<unsigned>(it->vis.height));
-                    pixman_region32_intersect(&op, &op, &clip_r);
+                    PixmanRegion op;
+                    pixman_region32_copy(op.get(), const_cast<pixman_region32_t*>(&s->opaque_region));
+                    pixman_region32_translate(op.get(), it->origin_x, it->origin_y);
+                    PixmanRegion clip_r(it->vis);
+                    pixman_region32_intersect(op.get(), op.get(), clip_r.get());
                     if (it->round_clip && it->round_clip->radius > 0.0f) {
-                        clip_opaque_to_round_clip(&op, *it->round_clip);
+                        clip_opaque_to_round_clip(op.get(), *it->round_clip);
                     }
-                    pixman_region32_union(&occluded, &occluded, &op);
-                    pixman_region32_fini(&clip_r);
-                    pixman_region32_fini(&op);
+                    pixman_region32_union(occluded.get(), occluded.get(), op.get());
                 }
             }
         }
-
-        pixman_region32_fini(&occluded);
     }
 
 }

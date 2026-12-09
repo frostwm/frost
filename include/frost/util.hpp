@@ -61,4 +61,39 @@ namespace frost {
         return root;
     }
 
+    class PixmanRegion {
+    public:
+        PixmanRegion() noexcept { pixman_region32_init(&m_region); }
+        PixmanRegion(int x, int y, int width, int height) noexcept {
+            pixman_region32_init_rect(&m_region, x, y, static_cast<unsigned>(std::max(0, width)),
+                                      static_cast<unsigned>(std::max(0, height)));
+        }
+        explicit PixmanRegion(const wlr_box& box) noexcept : PixmanRegion(box.x, box.y, box.width, box.height) {}
+        ~PixmanRegion() { pixman_region32_fini(&m_region); }
+
+        PixmanRegion(const PixmanRegion&) = delete;
+        PixmanRegion& operator=(const PixmanRegion&) = delete;
+
+        PixmanRegion(PixmanRegion&& other) noexcept : m_region(other.m_region) {
+            pixman_region32_init(&other.m_region);
+        }
+        PixmanRegion& operator=(PixmanRegion&& other) noexcept {
+            if (this != &other) {
+                pixman_region32_fini(&m_region);
+                m_region = other.m_region;
+                pixman_region32_init(&other.m_region);
+            }
+            return *this;
+        }
+
+        [[nodiscard]] pixman_region32_t* get() noexcept { return &m_region; }
+        [[nodiscard]] const pixman_region32_t* get() const noexcept { return &m_region; }
+        [[nodiscard]] bool not_empty() const noexcept {
+            return pixman_region32_not_empty(const_cast<pixman_region32_t*>(&m_region)) != 0;
+        }
+
+    private:
+        pixman_region32_t m_region{};
+    };
+
 }

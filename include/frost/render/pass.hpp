@@ -1,6 +1,7 @@
 #pragma once
 
 #include "frost/render/egl.hpp"
+#include "frost/util.hpp"
 #include "frost/wlroots.hpp"
 
 #include <array>
@@ -58,10 +59,16 @@ namespace frost::render {
         uint64_t signal_point = 0;
         int width = 0;
         int height = 0;
-        pixman_region32_t dirty{};
-        EglContextState ctx_state{};
+        PixmanRegion dirty;
+        EglContextGuard ctx_guard;
         bool use_linear = false;
         bool failed = false;
+
+        Pass() = default;
+        ~Pass();
+
+        Pass(const Pass&) = delete;
+        Pass& operator=(const Pass&) = delete;
 
         static Pass* from_wlr(wlr_render_pass* wlr_pass) noexcept;
         static Pass* begin(Renderer& renderer, wlr_buffer* buffer, const wlr_buffer_pass_options* options);
