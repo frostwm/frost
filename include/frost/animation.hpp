@@ -8,6 +8,7 @@
 #include <cmath>
 #include <memory>
 #include <optional>
+#include <variant>
 #include <vector>
 
 namespace frost {
@@ -132,22 +133,33 @@ namespace frost {
         void step(Output& output) noexcept;
         void cancel() noexcept;
 
-        [[nodiscard]] bool is_active() const noexcept { return m_animating; }
-        [[nodiscard]] bool is_busy() const noexcept { return m_animating || m_swiping; }
+        [[nodiscard]] bool is_active() const noexcept { return std::holds_alternative<Sliding>(m_state); }
+        [[nodiscard]] bool is_busy() const noexcept { return !std::holds_alternative<Idle>(m_state); }
 
     private:
-        void apply_positions(int current_x) noexcept;
+        struct Idle {};
 
-        Spring m_spring{};
-        Workspace* m_current = nullptr;
-        Workspace* m_outgoing = nullptr;
-        int m_outgoing_offset = 0;
-        bool m_animating = false;
-        bool m_swiping = false;
-        double m_swipe_progress = 0.0;
-        double m_swipe_velocity = 0.0;
-        TimePoint m_last_time{};
-        bool m_has_last_time = false;
+        struct Swiping {
+            Workspace* current = nullptr;
+            Workspace* target = nullptr;
+            int target_offset = 0;
+            double progress = 0.0;
+            double velocity = 0.0;
+            std::optional<TimePoint> last_time = std::nullopt;
+        };
+
+        struct Sliding {
+            Spring spring{};
+            Workspace* current = nullptr;
+            Workspace* outgoing = nullptr;
+            int outgoing_offset = 0;
+            TimePoint last_time{};
+        };
+
+        static void apply_positions(Workspace* current, Workspace* secondary, int secondary_offset,
+                                    int current_x) noexcept;
+
+        std::variant<Idle, Swiping, Sliding> m_state;
     };
 
     class WindowAnimation {
