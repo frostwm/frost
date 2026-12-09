@@ -12,6 +12,7 @@
 
 namespace frost {
     class Scene;
+    class Window;
 }
 
 namespace frost::scene {
@@ -60,18 +61,18 @@ namespace frost::scene {
         [[nodiscard]] int x() const noexcept { return m_x; }
         [[nodiscard]] int y() const noexcept { return m_y; }
         [[nodiscard]] bool enabled() const noexcept { return m_enabled; }
+        [[nodiscard]] bool accepts_input() const noexcept { return m_accepts_input; }
         [[nodiscard]] wl_signal* destroy_signal() noexcept { return &m_destroy_signal; }
 
         void set_position(int x, int y) noexcept;
         void set_enabled(bool enabled) noexcept;
+        void set_accepts_input(bool accepts) noexcept { m_accepts_input = accepts; }
         void reparent(Tree* new_parent) noexcept;
         void raise_to_top() noexcept;
         void place_below(Node* sibling) noexcept;
         [[nodiscard]] bool coords(int& lx, int& ly) const noexcept;
         void damage() const noexcept;
         void destroy() noexcept;
-
-        void* data = nullptr;
 
     protected:
         Node(NodeType type, Scene* scene, Tree* parent) noexcept;
@@ -85,6 +86,7 @@ namespace frost::scene {
         int m_x = 0;
         int m_y = 0;
         bool m_enabled = true;
+        bool m_accepts_input = true;
         bool m_destroy_emitted = false;
         wl_signal m_destroy_signal{};
 
@@ -104,9 +106,11 @@ namespace frost::scene {
         [[nodiscard]] std::span<Node* const> children() const noexcept { return m_children; }
         [[nodiscard]] const std::optional<wlr_box>& clip() const noexcept { return m_clip; }
         [[nodiscard]] const std::optional<RoundClip>& round_clip() const noexcept { return m_round_clip; }
+        [[nodiscard]] Window* window() const noexcept { return m_window; }
 
         void set_clip(const std::optional<wlr_box>& clip) noexcept;
         void set_round_clip(const std::optional<RoundClip>& clip) noexcept;
+        void set_window(Window* window) noexcept { m_window = window; }
         void set_attachment(std::unique_ptr<TreeAttachment> attachment) noexcept;
         void destroy_children() noexcept;
 
@@ -125,19 +129,19 @@ namespace frost::scene {
             for_each_buffer_impl(lx, ly, fn);
         }
 
-        [[nodiscard]] Node* node_at(double lx, double ly, double* sx, double* sy,
-                                    bool ignore_untagged_rects = false) const;
+        [[nodiscard]] Node* node_at(double lx, double ly, double* sx, double* sy) const;
 
     private:
         template <typename Fn>
         void for_each_buffer_impl(int origin_x, int origin_y, const Fn& fn) const;
 
         [[nodiscard]] Node* node_at_impl(int origin_x, int origin_y, const std::optional<wlr_box>& clip_box, double lx,
-                                         double ly, double* sx, double* sy, bool ignore_untagged_rects) const;
+                                         double ly, double* sx, double* sy) const;
 
         std::vector<Node*> m_children;
         std::optional<wlr_box> m_clip;
         std::optional<RoundClip> m_round_clip;
+        Window* m_window = nullptr;
         std::unique_ptr<TreeAttachment> m_attachment;
 
         friend class Node;
@@ -216,7 +220,6 @@ namespace frost::scene {
         [[nodiscard]] wlr_color_range color_range() const noexcept { return m_color_range; }
         [[nodiscard]] wlr_color_transfer_function transfer_function() const noexcept { return m_transfer_function; }
         [[nodiscard]] const std::optional<wlr_color_primaries>& primaries() const noexcept { return m_primaries; }
-        [[nodiscard]] bool accepts_input() const noexcept { return m_accepts_input; }
         [[nodiscard]] wlr_output* primary_output() const noexcept { return m_primary_output; }
 
         void set_buffer(wlr_buffer* buffer, const pixman_region32_t* damage = nullptr) noexcept;
@@ -231,7 +234,6 @@ namespace frost::scene {
         void set_color_range(wlr_color_range range) noexcept;
         void set_transfer_function(wlr_color_transfer_function tf) noexcept;
         void set_primaries(std::optional<wlr_color_primaries> primaries) noexcept;
-        void set_accepts_input(bool accepts) noexcept { m_accepts_input = accepts; }
 
         [[nodiscard]] Buffer* clone_into(Tree* parent) const;
         [[nodiscard]] wlr_texture* acquire_texture(wlr_renderer* renderer) noexcept;
@@ -258,7 +260,6 @@ namespace frost::scene {
         wlr_color_range m_color_range = WLR_COLOR_RANGE_NONE;
         wlr_color_transfer_function m_transfer_function = static_cast<wlr_color_transfer_function>(0);
         std::optional<wlr_color_primaries> m_primaries;
-        bool m_accepts_input = true;
         wlr_output* m_primary_output = nullptr;
         std::vector<EnteredOutput> m_entered_outputs;
     };

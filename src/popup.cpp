@@ -136,7 +136,7 @@ namespace frost {
                                                 ? m_compositor.scene().window_popups()
                                                 : m_compositor.scene().popups();
                 m_wrapper_tree = target_layer->create_tree();
-                m_wrapper_tree->data = m_root_tree->data;
+                m_wrapper_tree->set_window(m_root_tree->window());
                 parent_tree = m_wrapper_tree;
             }
 

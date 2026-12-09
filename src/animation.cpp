@@ -328,6 +328,7 @@ namespace frost {
         if (!closing->m_tree) {
             return nullptr;
         }
+        closing->m_tree->set_accepts_input(false);
         closing->m_content_tree = closing->m_tree->create_tree();
         if (!closing->m_content_tree) {
             return nullptr;
@@ -360,7 +361,6 @@ namespace frost {
             if (!clone) {
                 return;
             }
-            clone->set_accepts_input(false);
 
             closing->m_buffers.push_back(Buffer{
                 .buffer = clone,

@@ -41,7 +41,7 @@ namespace frost {
             m_ext_toplevel_handle = nullptr;
         }
         if (m_scene_tree) {
-            m_scene_tree->data = nullptr;
+            m_scene_tree->set_window(nullptr);
         }
     }
 
@@ -51,7 +51,7 @@ namespace frost {
 
     void Window::attach_scene_tree(scene::Tree* tree) noexcept {
         m_scene_tree = tree;
-        m_scene_tree->data = this;
+        m_scene_tree->set_window(this);
         m_border.init(m_scene_tree);
     }
 

@@ -31,16 +31,16 @@ namespace frost {
             if (!toplevel || !toplevel->base || !toplevel->base->data) {
                 return nullptr;
             }
-            auto* tree = static_cast<scene::Tree*>(toplevel->base->data);
-            return static_cast<Window*>(tree->data);
+            const auto* tree = static_cast<const scene::Tree*>(toplevel->base->data);
+            return tree->window();
         }
 
         [[nodiscard]] static Window* try_from(wlr_xwayland_surface* xsurface) noexcept {
             if (!xsurface || xsurface->override_redirect || !xsurface->data) {
                 return nullptr;
             }
-            auto* tree = static_cast<scene::Tree*>(xsurface->data);
-            return static_cast<Window*>(tree->data);
+            const auto* tree = static_cast<const scene::Tree*>(xsurface->data);
+            return tree->window();
         }
 
         [[nodiscard]] static Window* try_from(wlr_surface* surface) noexcept {

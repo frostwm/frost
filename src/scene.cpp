@@ -186,8 +186,7 @@ namespace frost {
                 continue;
             }
             if (child->type() == scene::NodeType::Tree) {
-                if (scene::Node* hit = static_cast<const scene::Tree*>(child)->node_at(
-                        lx, ly, sx, sy, /*ignore_untagged_rects=*/true)) {
+                if (scene::Node* hit = static_cast<const scene::Tree*>(child)->node_at(lx, ly, sx, sy)) {
                     return hit;
                 }
             }
@@ -224,11 +223,11 @@ namespace frost {
         }
 
         scene::Tree* tree = node->parent();
-        while (tree && !tree->data) {
+        while (tree && !tree->window()) {
             tree = tree->parent();
         }
 
-        auto* window = tree ? static_cast<Window*>(tree->data) : nullptr;
+        Window* window = tree ? tree->window() : nullptr;
         if (window && surface && !*surface) {
             *surface = window->surface();
         }

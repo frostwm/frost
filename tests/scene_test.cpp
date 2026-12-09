@@ -140,17 +140,15 @@ namespace frost {
             EXPECT_EQ(root.children()[2], c);
         }
 
-        TEST(SceneGraphTest, NodeAtRespectsZOrderDisabledAndUntaggedFilter) {
+        TEST(SceneGraphTest, NodeAtRespectsZOrderDisabledAndAcceptsInput) {
             scene::Tree root(nullptr, nullptr);
-            scene::Tree* tagged_tree = root.create_tree();
-            int tag = 1;
-            tagged_tree->data = &tag;
+            scene::Tree* bottom_tree = root.create_tree();
 
-            scene::Rect* bottom = tagged_tree->create_rect(100, 100, k_opaque);
+            scene::Rect* bottom = bottom_tree->create_rect(100, 100, k_opaque);
             bottom->set_position(10, 20);
 
-            scene::Tree* untagged_tree = root.create_tree();
-            scene::Rect* top = untagged_tree->create_rect(50, 50, k_opaque);
+            scene::Tree* top_tree = root.create_tree();
+            scene::Rect* top = top_tree->create_rect(50, 50, k_opaque);
             top->set_position(30, 40);
 
             double sx = 0.0;
@@ -159,11 +157,18 @@ namespace frost {
             EXPECT_DOUBLE_EQ(sx, 5.0);
             EXPECT_DOUBLE_EQ(sy, 5.0);
 
-            EXPECT_EQ(root.node_at(35.0, 45.0, &sx, &sy, true), bottom);
+            top_tree->set_accepts_input(false);
+            EXPECT_EQ(root.node_at(35.0, 45.0, &sx, &sy), bottom);
             EXPECT_DOUBLE_EQ(sx, 25.0);
             EXPECT_DOUBLE_EQ(sy, 25.0);
+            EXPECT_EQ(top_tree->node_at(35.0, 45.0, nullptr, nullptr), nullptr);
 
-            untagged_tree->set_enabled(false);
+            top_tree->set_accepts_input(true);
+            top->set_accepts_input(false);
+            EXPECT_EQ(root.node_at(35.0, 45.0, &sx, &sy), bottom);
+
+            top->set_accepts_input(true);
+            top_tree->set_enabled(false);
             EXPECT_EQ(root.node_at(35.0, 45.0, &sx, &sy), bottom);
 
             EXPECT_EQ(root.node_at(5.0, 5.0, &sx, &sy), nullptr);

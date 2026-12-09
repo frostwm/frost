@@ -358,7 +358,10 @@ namespace frost::scene {
         return new Buffer(m_scene, this, buffer);
     }
 
-    Node* Tree::node_at(double lx, double ly, double* sx, double* sy, bool ignore_untagged_rects) const {
+    Node* Tree::node_at(double lx, double ly, double* sx, double* sy) const {
+        if (!m_accepts_input) {
+            return nullptr;
+        }
         int ox = 0;
         int oy = 0;
         if (!coords(ox, oy)) {
@@ -366,6 +369,9 @@ namespace frost::scene {
         }
         std::optional<wlr_box> inherited_clip;
         for (const Tree* p = m_parent; p; p = p->parent()) {
+            if (!p->accepts_input()) {
+                return nullptr;
+            }
             int px = 0;
             int py = 0;
             if ((p->clip() || p->round_clip()) && p->coords(px, py)) {
@@ -382,11 +388,11 @@ namespace frost::scene {
                 }
             }
         }
-        return node_at_impl(ox, oy, inherited_clip, lx, ly, sx, sy, ignore_untagged_rects);
+        return node_at_impl(ox, oy, inherited_clip, lx, ly, sx, sy);
     }
 
     Node* Tree::node_at_impl(int origin_x, int origin_y, const std::optional<wlr_box>& clip_box, double lx, double ly,
-                             double* sx, double* sy, bool ignore_untagged_rects) const {
+                             double* sx, double* sy) const {
         std::optional<wlr_box> eff_clip = clip_box;
         if (m_clip && !intersect_clip_box(eff_clip, *m_clip, origin_x, origin_y, eff_clip)) {
             return nullptr;
@@ -407,20 +413,16 @@ namespace frost::scene {
 
         for (auto it = m_children.rbegin(); it != m_children.rend(); ++it) {
             Node* child = *it;
-            if (!child->enabled()) {
+            if (!child->enabled() || !child->accepts_input()) {
                 continue;
             }
             const int cx = origin_x + child->x();
             const int cy = origin_y + child->y();
             if (child->type() == NodeType::Tree) {
-                if (Node* hit = static_cast<const Tree*>(child)->node_at_impl(cx, cy, eff_clip, lx, ly, sx, sy,
-                                                                              ignore_untagged_rects)) {
+                if (Node* hit = static_cast<const Tree*>(child)->node_at_impl(cx, cy, eff_clip, lx, ly, sx, sy)) {
                     return hit;
                 }
             } else if (child->type() == NodeType::Rect) {
-                if (ignore_untagged_rects && (!child->parent() || !child->parent()->data)) {
-                    continue;
-                }
                 const auto* r = static_cast<const Rect*>(child);
                 const wlr_box box{.x = cx, .y = cy, .width = r->width(), .height = r->height()};
                 if (!wlr_box_contains_point(&box, lx, ly)) {
@@ -460,7 +462,7 @@ namespace frost::scene {
                 return child;
             } else if (child->type() == NodeType::Buffer) {
                 const auto* b = static_cast<const Buffer*>(child);
-                if (!b->accepts_input() || !b->raw_buffer() || b->opacity() <= 0.0f) {
+                if (!b->raw_buffer() || b->opacity() <= 0.0f) {
                     continue;
                 }
                 const int w = b->effective_width();
