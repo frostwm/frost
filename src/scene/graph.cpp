@@ -779,6 +779,27 @@ namespace frost::scene {
         }
     }
 
+    Buffer* Buffer::clone_into(Tree* parent) const {
+        if (!parent || !m_buffer) {
+            return nullptr;
+        }
+        Buffer* clone = parent->create_buffer(m_buffer);
+        if (!clone) {
+            return nullptr;
+        }
+        clone->set_source_box(m_src_box);
+        clone->set_dest_size(m_dst_width, m_dst_height);
+        clone->set_transform(m_transform);
+        clone->set_filter_mode(m_filter_mode);
+        clone->set_opacity(m_opacity);
+        clone->set_color_encoding(m_color_encoding);
+        clone->set_color_range(m_color_range);
+        clone->set_transfer_function(m_transfer_function);
+        clone->set_primaries(m_primaries);
+        clone->set_accepts_input(m_accepts_input);
+        return clone;
+    }
+
     wlr_texture* Buffer::acquire_texture(wlr_renderer* renderer) noexcept {
         if (!m_buffer || !renderer) {
             return nullptr;

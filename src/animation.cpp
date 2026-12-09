@@ -7,7 +7,6 @@
 
 #include <algorithm>
 #include <cmath>
-#include <utility>
 
 namespace frost {
 
@@ -333,31 +332,12 @@ namespace frost {
         closing->m_is_floating = window.is_floating();
 
         window.scene_tree()->for_each_buffer([&](scene::Buffer* src, int sx, int sy) {
-            if (!src || !src->raw_buffer()) {
+            if (!src) {
                 return;
             }
-            scene::Buffer* clone = closing->m_content_tree->create_buffer(src->raw_buffer());
+            scene::Buffer* clone = src->clone_into(closing->m_content_tree);
             if (!clone) {
                 return;
-            }
-
-            const int orig_w = src->effective_width();
-            const int orig_h = src->effective_height();
-
-            clone->set_source_box(src->src_box());
-            clone->set_transform(src->transform());
-            clone->set_filter_mode(src->filter_mode());
-            if (std::to_underlying(src->transfer_function()) != 0) {
-                clone->set_transfer_function(src->transfer_function());
-            }
-            if (src->primaries()) {
-                clone->set_primaries(src->primaries());
-            }
-            if (src->color_encoding() != WLR_COLOR_ENCODING_NONE) {
-                clone->set_color_encoding(src->color_encoding());
-            }
-            if (src->color_range() != WLR_COLOR_RANGE_NONE) {
-                clone->set_color_range(src->color_range());
             }
             clone->set_accepts_input(false);
 
@@ -365,8 +345,8 @@ namespace frost {
                 .buffer = clone,
                 .rel_x = sx - win_lx,
                 .rel_y = sy - win_ly,
-                .width = orig_w,
-                .height = orig_h,
+                .width = src->effective_width(),
+                .height = src->effective_height(),
                 .base_opacity = src->opacity(),
             });
         });

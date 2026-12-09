@@ -233,6 +233,7 @@ namespace frost::scene {
         void set_primaries(std::optional<wlr_color_primaries> primaries) noexcept;
         void set_accepts_input(bool accepts) noexcept { m_accepts_input = accepts; }
 
+        [[nodiscard]] Buffer* clone_into(Tree* parent) const;
         [[nodiscard]] wlr_texture* acquire_texture(wlr_renderer* renderer) noexcept;
         void sync_output_enter(wlr_output* output, bool visible, int overlap_area = 0) noexcept;
 
