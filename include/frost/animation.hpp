@@ -152,7 +152,12 @@ namespace frost {
 
     class WindowAnimation {
     public:
-        explicit WindowAnimation(Window& window) noexcept : m_window(window) {}
+        struct StepResult {
+            bool active = false;
+            bool opening_changed = false;
+        };
+
+        WindowAnimation() = default;
 
         [[nodiscard]] int base_x() const noexcept { return m_base_x; }
         [[nodiscard]] int base_y() const noexcept { return m_base_y; }
@@ -166,25 +171,23 @@ namespace frost {
         }
         [[nodiscard]] bool has_initial_position() const noexcept { return m_has_initial_position; }
 
+        void set_base(int x, int y) noexcept {
+            m_base_x = x;
+            m_base_y = y;
+        }
         void set_target(int x, int y) noexcept {
             m_target_x = x;
             m_target_y = y;
         }
         void set_has_initial_position(bool has) noexcept { m_has_initial_position = has; }
 
-        void start_open() noexcept;
-        void apply_open_transform() noexcept;
-        void reset_open_transform() noexcept;
-
-        void apply_position() noexcept;
-        bool step(TimePoint now) noexcept;
-        void snap() noexcept;
-
-        [[nodiscard]] bool can_animate() const noexcept;
-        void move_scene_tree(int x, int y) noexcept;
+        void start_open(TimePoint now) noexcept;
+        void finish_open() noexcept;
+        [[nodiscard]] bool update_move(TimePoint now) noexcept;
+        [[nodiscard]] StepResult step(TimePoint now, double slowdown) noexcept;
+        [[nodiscard]] bool snap() noexcept;
 
     private:
-        Window& m_window;
         Spring m_spring_x{};
         Spring m_spring_y{};
         Spring m_open_spring{1.0,

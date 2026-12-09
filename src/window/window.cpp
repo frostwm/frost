@@ -6,6 +6,7 @@
 #include "frost/workspace.hpp"
 
 #include <algorithm>
+#include <cmath>
 #include <utility>
 
 namespace frost {
@@ -29,9 +30,9 @@ namespace frost {
     }
 
     Window::Window(Compositor& compositor, const char* title, const char* app_id)
-        : m_compositor(compositor), m_animation(*this), m_workspace(initial_workspace(compositor)),
-          m_id(compositor.next_window_id()), m_workspace_id(m_workspace ? m_workspace->id() : 1),
-          m_title(title ? title : ""), m_app_id(app_id ? app_id : "") {}
+        : m_compositor(compositor), m_workspace(initial_workspace(compositor)), m_id(compositor.next_window_id()),
+          m_workspace_id(m_workspace ? m_workspace->id() : 1), m_title(title ? title : ""),
+          m_app_id(app_id ? app_id : "") {}
 
     Window::~Window() {
         cancel_bell_timer();
@@ -85,8 +86,8 @@ namespace frost {
         }
         m_committed_width = surface()->current.width;
         m_committed_height = surface()->current.height;
-        if (m_animation.can_animate() && !m_fullscreen) {
-            m_animation.start_open();
+        if (can_animate() && !m_fullscreen) {
+            start_open_animation();
         } else {
             update_borders();
         }
@@ -96,7 +97,7 @@ namespace frost {
     void Window::on_unmap() {
         const double open_progress = m_animation.open_progress();
         if (m_animation.is_opening()) {
-            m_animation.reset_open_transform();
+            reset_open_transform();
         }
 
         if (m_workspace) {
@@ -147,7 +148,7 @@ namespace frost {
             m_committed_width = s->current.width;
             m_committed_height = s->current.height;
             if (m_animation.is_opening()) {
-                m_animation.apply_open_transform();
+                apply_open_transform();
             } else {
                 update_clip();
                 if (const wlr_box box = visible_box(); box.width != m_border_width || box.height != m_border_height) {
@@ -320,7 +321,7 @@ namespace frost {
 
         if (m_fullscreen) {
             if (m_animation.is_opening()) {
-                m_animation.reset_open_transform();
+                reset_open_transform();
             }
             if (!was_fullscreen) {
                 apply_fullscreen(true);
@@ -365,15 +366,167 @@ namespace frost {
         update_borders();
     }
 
+    bool Window::can_animate() const noexcept {
+        if (!m_compositor.config().animations().enabled) {
+            return false;
+        }
+        if (!is_mapped() || !m_animation.has_initial_position()) {
+            return false;
+        }
+        if (is_grabbed() || m_resizing || m_resize_edges != WLR_EDGE_NONE) {
+            return false;
+        }
+        if (m_compositor.is_workspace_swiping() || m_compositor.is_locked()) {
+            return false;
+        }
+        if (!m_workspace || m_workspace->is_resizing()) {
+            return false;
+        }
+        Output& out = m_workspace->output();
+        if (!out.is_enabled() || out.animation().is_busy()) {
+            return false;
+        }
+        return m_workspace == &out.active_workspace();
+    }
+
+    void Window::start_open_animation() noexcept {
+        m_animation.start_open(Clock::now());
+        apply_open_transform();
+        if (auto* out = output(); out && out->raw()) {
+            wlr_output_schedule_frame(out->raw());
+        }
+    }
+
+    void Window::apply_open_transform() noexcept {
+        const wlr_box box = visible_box();
+        if (m_animation.is_opening() && (box.width <= 0 || box.height <= 0)) {
+            return;
+        }
+
+        const double p = m_animation.open_progress();
+        const double scale = open_close_scale(p);
+        const float opacity = static_cast<float>(p);
+
+        update_clip();
+
+        const wlr_surface* main_surface = surface();
+        const int fallback_w = m_committed_width > 0 ? m_committed_width : box.width;
+        const int fallback_h = m_committed_height > 0 ? m_committed_height : box.height;
+
+        m_scene_tree->for_each_buffer([&](scene::Buffer* buffer, int, int) {
+            if (!buffer) {
+                return;
+            }
+            wlr_surface* surf = buffer->surface();
+            float base_alpha = 1.0f;
+            if (surf) {
+                if (const auto* sub = wlr_subsurface_try_from_wlr_surface(surf); sub && buffer->parent()) {
+                    buffer->parent()->set_position(static_cast<int>(std::round(sub->current.x * scale)),
+                                                   static_cast<int>(std::round(sub->current.y * scale)));
+                }
+                if (const auto* state = wlr_alpha_modifier_v1_get_surface_state(surf)) {
+                    base_alpha = static_cast<float>(state->multiplier);
+                }
+            }
+
+            int orig_w = 0;
+            int orig_h = 0;
+            if (surf) {
+                orig_w = surf->current.width > 0 ? surf->current.width : (surf == main_surface ? fallback_w : 0);
+                orig_h = surf->current.height > 0 ? surf->current.height : (surf == main_surface ? fallback_h : 0);
+            } else if (buffer->raw_buffer()) {
+                orig_w = buffer->raw_buffer()->width;
+                orig_h = buffer->raw_buffer()->height;
+            }
+
+            if (orig_w > 0 && orig_h > 0) {
+                buffer->set_dest_size(scaled_extent(orig_w, scale), scaled_extent(orig_h, scale));
+            }
+            buffer->set_opacity(base_alpha * opacity);
+        });
+
+        if (is_mapped()) {
+            update_borders();
+        }
+
+        move_scene_tree(m_animation.base_x(), m_animation.base_y());
+    }
+
+    void Window::reset_open_transform() noexcept {
+        m_animation.finish_open();
+        apply_open_transform();
+    }
+
+    void Window::move_scene_tree(int x, int y) noexcept {
+        m_animation.set_base(x, y);
+
+        int render_x = x;
+        int render_y = y;
+        if (m_animation.is_opening()) {
+            const wlr_box box = visible_box();
+            const double scale = open_close_scale(m_animation.open_progress());
+            const int scaled_w = scaled_extent(box.width, scale);
+            const int scaled_h = scaled_extent(box.height, scale);
+            render_x = x + center_offset(box.width, scaled_w);
+            render_y = y + center_offset(box.height, scaled_h);
+        }
+
+        if (m_scene_tree->x() == render_x && m_scene_tree->y() == render_y) {
+            return;
+        }
+        m_scene_tree->set_position(render_x, render_y);
+        m_compositor.update_popup_positions(m_scene_tree);
+    }
+
+    void Window::apply_animated_position() noexcept {
+        if (!can_animate()) {
+            static_cast<void>(snap_animation_state());
+        } else {
+            if (m_animation.update_move(Clock::now())) {
+                if (auto* out = output(); out && out->raw()) {
+                    wlr_output_schedule_frame(out->raw());
+                }
+            }
+            if (!m_animation.is_moving()) {
+                move_scene_tree(m_animation.target_x(), m_animation.target_y());
+            }
+        }
+
+        if (is_mapped()) {
+            m_animation.set_has_initial_position(true);
+        }
+    }
+
+    bool Window::snap_animation_state() noexcept {
+        if (m_animation.snap()) {
+            apply_open_transform();
+            return true;
+        }
+        move_scene_tree(m_animation.target_x(), m_animation.target_y());
+        return false;
+    }
+
     void Window::snap_animation() noexcept {
-        const bool was_opening = m_animation.is_opening();
         const bool had_pending_move = is_pending_move();
         clear_pending_move();
-        m_animation.snap();
+        const bool was_opening = snap_animation_state();
         if (had_pending_move && !was_opening) {
             update_clip();
             update_borders();
         }
+    }
+
+    bool Window::step_animation(TimePoint now) noexcept {
+        if (!m_animation.is_active()) {
+            return false;
+        }
+        const auto result = m_animation.step(now, m_compositor.config().animations().slowdown);
+        if (result.opening_changed) {
+            apply_open_transform();
+        } else {
+            move_scene_tree(m_animation.base_x(), m_animation.base_y());
+        }
+        return result.active;
     }
 
     void Window::set_position(int x, int y) noexcept {
@@ -392,7 +545,7 @@ namespace frost {
 
         configure_position(x, y);
 
-        m_animation.apply_position();
+        apply_animated_position();
         if (had_pending_move) {
             update_clip();
             update_borders();
@@ -418,9 +571,9 @@ namespace frost {
             return;
         }
         clear_pending_move();
-        m_animation.apply_position();
+        apply_animated_position();
         if (m_animation.is_opening()) {
-            m_animation.apply_open_transform();
+            apply_open_transform();
         } else {
             update_clip();
             update_borders();
@@ -777,7 +930,7 @@ namespace frost {
         if (m_animation.is_moving() || is_pending_move()) {
             set_position(m_animation.base_x(), m_animation.base_y());
         } else if (m_animation.is_opening()) {
-            m_animation.reset_open_transform();
+            reset_open_transform();
         }
         m_resize_edges = WLR_EDGE_NONE;
         clear_pending_serials();
@@ -838,7 +991,7 @@ namespace frost {
             m_compositor.input().cursor().cancel_grab(this);
             const double open_progress = m_animation.open_progress();
             if (m_animation.is_opening()) {
-                m_animation.reset_open_transform();
+                reset_open_transform();
             }
             if (m_workspace) {
                 if (m_animation.has_initial_position() && ws && &m_workspace->output() == &ws->output()) {

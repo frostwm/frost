@@ -87,6 +87,7 @@ namespace frost {
         [[nodiscard]] bool is_urgent() const noexcept { return m_urgent; }
         [[nodiscard]] bool is_slide_hidden() const noexcept { return m_slide_hidden; }
         [[nodiscard]] bool has_visible_borders() const noexcept;
+        [[nodiscard]] const std::array<float, 4>& border_color(const BorderConfig& cfg) const noexcept;
         [[nodiscard]] int corner_radius() const noexcept;
         [[nodiscard]] float corner_power() const noexcept;
         virtual void set_tiled_resizing(bool /*resizing*/) noexcept {}
@@ -104,7 +105,7 @@ namespace frost {
         }
 
         void snap_animation() noexcept;
-        bool step_animation(TimePoint now) noexcept { return m_animation.step(now); }
+        bool step_animation(TimePoint now) noexcept;
 
         void set_activated(bool activated) noexcept;
         void set_urgent(bool urgent) noexcept;
@@ -115,7 +116,7 @@ namespace frost {
         void set_workspace(Workspace* ws) noexcept;
         void reparent_to_workspace() noexcept;
         void set_position(int x, int y) noexcept;
-        void move_scene_tree(int x, int y) noexcept { m_animation.move_scene_tree(x, y); }
+        void move_scene_tree(int x, int y) noexcept;
         void set_geometry(const wlr_box& box) noexcept;
         void center(const wlr_box& area) noexcept;
         void toggle_maximize();
@@ -156,6 +157,8 @@ namespace frost {
         void on_destroy();
         void on_set_parent();
         void on_modal_changed();
+        [[nodiscard]] bool can_animate() const noexcept;
+        void apply_animated_position() noexcept;
         void update_clip() noexcept;
         void update_round_clip() noexcept;
         void update_title(const char* title);
@@ -194,11 +197,12 @@ namespace frost {
         Workspace* m_workspace = nullptr;
 
     private:
-        friend class ClosingWindow;
-        friend class WindowAnimation;
-
         [[nodiscard]] std::optional<wlr_box> layout_clip() const noexcept;
         void clear_layout_clip() noexcept;
+        void start_open_animation() noexcept;
+        void apply_open_transform() noexcept;
+        void reset_open_transform() noexcept;
+        bool snap_animation_state() noexcept;
         void restore_floating_box() noexcept;
         void save_floating_box() noexcept;
         void reset_placement_state() noexcept;
@@ -207,7 +211,6 @@ namespace frost {
         void flash_urgent() noexcept;
         void cancel_bell_timer() noexcept;
         [[nodiscard]] const LayoutConfig& layout_config() const noexcept;
-        [[nodiscard]] const std::array<float, 4>& border_color(const BorderConfig& cfg) const noexcept;
         [[nodiscard]] bool is_smart_borderless() const noexcept;
 
         std::optional<wlr_box> m_slide_clip;

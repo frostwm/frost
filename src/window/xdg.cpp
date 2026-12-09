@@ -166,7 +166,7 @@ namespace frost::window {
         const bool shrinking =
             (w < cur.width && w != m_toplevel->current.width && w >= m_toplevel->current.min_width) ||
             (h < cur.height && h != m_toplevel->current.height && h >= m_toplevel->current.min_height);
-        if (!m_animation.is_moving() && m_animation.can_animate() &&
+        if (!m_animation.is_moving() && can_animate() &&
             (m_animation.base_x() != box.x || m_animation.base_y() != box.y) && shrinking) {
             if (m_pending_move_serial == 0 || size_changed) {
                 m_pending_move_serial = serial;
@@ -274,7 +274,7 @@ namespace frost::window {
         if (m_pending_move_serial != 0 &&
             serial_ge(m_toplevel->base->current.configure_serial, m_pending_move_serial)) {
             m_pending_move_serial = 0;
-            m_animation.apply_position();
+            apply_animated_position();
             update_clip();
             update_borders();
         }

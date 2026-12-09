@@ -427,104 +427,49 @@ namespace frost {
         m_border.update(scaled_w, scaled_h, m_border_width, m_border_color, opacity, radius, m_corner_power);
     }
 
-    void WindowAnimation::start_open() noexcept {
+    void WindowAnimation::start_open(TimePoint now) noexcept {
         m_opening = true;
         m_open_spring.reset(0.0, 0.0);
         m_open_spring.set_target(1.0);
-        m_last_time = Clock::now();
-        apply_open_transform();
-        if (auto* out = m_window.output(); out && out->raw()) {
-            wlr_output_schedule_frame(out->raw());
-        }
+        m_last_time = now;
     }
 
-    void WindowAnimation::move_scene_tree(int x, int y) noexcept {
-        m_base_x = x;
-        m_base_y = y;
-
-        int render_x = x;
-        int render_y = y;
-        if (m_opening) {
-            const wlr_box box = m_window.visible_box();
-            const double scale = open_close_scale(m_open_spring.value());
-            const int scaled_w = scaled_extent(box.width, scale);
-            const int scaled_h = scaled_extent(box.height, scale);
-            render_x = x + center_offset(box.width, scaled_w);
-            render_y = y + center_offset(box.height, scaled_h);
-        }
-
-        scene::Tree* tree = m_window.m_scene_tree;
-        if (tree->x() == render_x && tree->y() == render_y) {
-            return;
-        }
-        tree->set_position(render_x, render_y);
-        m_window.m_compositor.update_popup_positions(tree);
+    void WindowAnimation::finish_open() noexcept {
+        m_opening = false;
+        m_open_spring.reset(1.0, 0.0);
     }
 
-    bool WindowAnimation::can_animate() const noexcept {
-        if (!m_window.m_compositor.config().animations().enabled) {
-            return false;
-        }
-        if (!m_window.is_mapped() || !m_has_initial_position) {
-            return false;
-        }
-        if (m_window.is_grabbed() || m_window.m_resizing || m_window.m_resize_edges != WLR_EDGE_NONE) {
-            return false;
-        }
-        if (m_window.m_compositor.is_workspace_swiping() || m_window.m_compositor.is_locked()) {
-            return false;
-        }
-        Workspace* ws = m_window.m_workspace;
-        if (!ws || ws->is_resizing()) {
-            return false;
-        }
-        Output& out = ws->output();
-        if (!out.is_enabled() || out.animation().is_busy()) {
-            return false;
-        }
-        return ws == &out.active_workspace();
-    }
-
-    void WindowAnimation::apply_position() noexcept {
-        if (!can_animate()) {
-            snap();
-        } else {
-            if (m_moving || m_base_x != m_target_x || m_base_y != m_target_y) {
-                if (!m_moving) {
-                    m_spring_x.reset(m_base_x, 0.0);
-                    m_spring_y.reset(m_base_y, 0.0);
-                    if (!m_opening) {
-                        m_last_time = Clock::now();
-                    }
-                    m_moving = true;
-                    if (auto* out = m_window.output(); out && out->raw()) {
-                        wlr_output_schedule_frame(out->raw());
-                    }
-                }
-                m_spring_x.set_target(m_target_x);
-                m_spring_y.set_target(m_target_y);
-                if (m_spring_x.is_settled() && m_spring_y.is_settled()) {
-                    m_moving = false;
-                }
-            }
+    bool WindowAnimation::update_move(TimePoint now) noexcept {
+        bool started = false;
+        if (m_moving || m_base_x != m_target_x || m_base_y != m_target_y) {
             if (!m_moving) {
-                m_spring_x.reset(m_target_x, 0.0);
-                m_spring_y.reset(m_target_y, 0.0);
-                move_scene_tree(m_target_x, m_target_y);
+                m_spring_x.reset(m_base_x, 0.0);
+                m_spring_y.reset(m_base_y, 0.0);
+                if (!m_opening) {
+                    m_last_time = now;
+                }
+                m_moving = true;
+                started = true;
+            }
+            m_spring_x.set_target(m_target_x);
+            m_spring_y.set_target(m_target_y);
+            if (m_spring_x.is_settled() && m_spring_y.is_settled()) {
+                m_moving = false;
             }
         }
-
-        if (m_window.is_mapped()) {
-            m_has_initial_position = true;
+        if (!m_moving) {
+            m_spring_x.reset(m_target_x, 0.0);
+            m_spring_y.reset(m_target_y, 0.0);
         }
+        return started;
     }
 
-    bool WindowAnimation::step(TimePoint now) noexcept {
+    WindowAnimation::StepResult WindowAnimation::step(TimePoint now, double slowdown) noexcept {
         if (!m_moving && !m_opening) {
-            return false;
+            return {};
         }
 
-        const double dt = step_dt(m_last_time, now, 0.05, m_window.m_compositor.config().animations().slowdown);
+        const double dt = step_dt(m_last_time, now, 0.05, slowdown);
         m_last_time = now;
 
         if (m_moving) {
@@ -541,92 +486,31 @@ namespace frost {
         m_base_x = m_moving ? static_cast<int>(std::round(m_spring_x.value())) : m_target_x;
         m_base_y = m_moving ? static_cast<int>(std::round(m_spring_y.value())) : m_target_y;
 
+        bool opening_changed = false;
         if (m_opening) {
+            opening_changed = true;
             m_open_spring.advance(dt);
             if (m_open_spring.is_settled()) {
-                reset_open_transform();
-            } else {
-                apply_open_transform();
+                finish_open();
             }
-        } else {
-            move_scene_tree(m_base_x, m_base_y);
         }
 
-        return m_moving || m_opening;
+        return {
+            .active = m_moving || m_opening,
+            .opening_changed = opening_changed,
+        };
     }
 
-    void WindowAnimation::snap() noexcept {
+    bool WindowAnimation::snap() noexcept {
+        const bool was_opening = m_opening;
         m_moving = false;
+        m_opening = false;
         m_spring_x.reset(m_target_x, 0.0);
         m_spring_y.reset(m_target_y, 0.0);
-        if (m_opening) {
-            m_base_x = m_target_x;
-            m_base_y = m_target_y;
-            reset_open_transform();
-            return;
-        }
-        move_scene_tree(m_target_x, m_target_y);
-    }
-
-    void WindowAnimation::apply_open_transform() noexcept {
-        const wlr_box box = m_window.visible_box();
-        if (m_opening && (box.width <= 0 || box.height <= 0)) {
-            return;
-        }
-
-        const double p = open_progress();
-        const double scale = open_close_scale(p);
-        const float opacity = static_cast<float>(p);
-
-        m_window.update_clip();
-
-        const wlr_surface* main_surface = m_window.surface();
-        const int fallback_w = m_window.m_committed_width > 0 ? m_window.m_committed_width : box.width;
-        const int fallback_h = m_window.m_committed_height > 0 ? m_window.m_committed_height : box.height;
-
-        m_window.m_scene_tree->for_each_buffer([&](scene::Buffer* buffer, int, int) {
-            if (!buffer) {
-                return;
-            }
-            wlr_surface* surf = buffer->surface();
-            float base_alpha = 1.0f;
-            if (surf) {
-                if (const auto* sub = wlr_subsurface_try_from_wlr_surface(surf); sub && buffer->parent()) {
-                    buffer->parent()->set_position(static_cast<int>(std::round(sub->current.x * scale)),
-                                                   static_cast<int>(std::round(sub->current.y * scale)));
-                }
-                if (const auto* state = wlr_alpha_modifier_v1_get_surface_state(surf)) {
-                    base_alpha = static_cast<float>(state->multiplier);
-                }
-            }
-
-            int orig_w = 0;
-            int orig_h = 0;
-            if (surf) {
-                orig_w = surf->current.width > 0 ? surf->current.width : (surf == main_surface ? fallback_w : 0);
-                orig_h = surf->current.height > 0 ? surf->current.height : (surf == main_surface ? fallback_h : 0);
-            } else if (buffer->raw_buffer()) {
-                orig_w = buffer->raw_buffer()->width;
-                orig_h = buffer->raw_buffer()->height;
-            }
-
-            if (orig_w > 0 && orig_h > 0) {
-                buffer->set_dest_size(scaled_extent(orig_w, scale), scaled_extent(orig_h, scale));
-            }
-            buffer->set_opacity(base_alpha * opacity);
-        });
-
-        if (m_window.is_mapped()) {
-            m_window.update_borders();
-        }
-
-        move_scene_tree(m_base_x, m_base_y);
-    }
-
-    void WindowAnimation::reset_open_transform() noexcept {
-        m_opening = false;
         m_open_spring.reset(1.0, 0.0);
-        apply_open_transform();
+        m_base_x = m_target_x;
+        m_base_y = m_target_y;
+        return was_opening;
     }
 
 }
