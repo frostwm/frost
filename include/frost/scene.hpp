@@ -20,10 +20,10 @@ namespace frost {
         void update(int w, int h, int bw, const std::array<float, 4>& color, float opacity = 1.0f,
                     float corner_radius = 0.0f, float corner_power = 2.0f, const wlr_box* clip = nullptr) noexcept;
         void hide() noexcept;
-        [[nodiscard]] bool is_enabled() const noexcept { return m_rect && m_rect->enabled(); }
+        [[nodiscard]] bool is_enabled() const noexcept { return m_node && m_node->enabled(); }
 
     private:
-        scene::Rect* m_rect = nullptr;
+        scene::Border* m_node = nullptr;
     };
 
     class Scene {

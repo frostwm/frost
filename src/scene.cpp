@@ -6,14 +6,13 @@
 namespace frost {
 
     void Border::init(scene::Tree* parent) noexcept {
-        static constexpr std::array<float, 4> transparent{0.0f, 0.0f, 0.0f, 0.0f};
-        m_rect = parent->create_rect(0, 0, transparent);
-        m_rect->set_enabled(false);
+        m_node = parent->create_border();
+        m_node->set_enabled(false);
     }
 
     void Border::update(int w, int h, int bw, const std::array<float, 4>& color, float opacity, float corner_radius,
                         float corner_power, const wlr_box* clip) noexcept {
-        if (!m_rect || bw <= 0 || w <= 0 || h <= 0 || (color[3] * opacity) <= 0.0f) {
+        if (!m_node || bw <= 0 || w <= 0 || h <= 0 || (color[3] * opacity) <= 0.0f) {
             hide();
             return;
         }
@@ -40,18 +39,18 @@ namespace frost {
             };
         }
 
-        m_rect->set_position(outer.x, outer.y);
-        m_rect->set_size(outer.width, outer.height);
-        m_rect->set_border(bw, corner_radius, corner_power);
-        m_rect->set_clip(local_clip);
-        m_rect->set_color(c);
-        m_rect->raise_to_top();
-        m_rect->set_enabled(true);
+        m_node->set_position(outer.x, outer.y);
+        m_node->set_size(outer.width, outer.height);
+        m_node->set_border(bw, corner_radius, corner_power);
+        m_node->set_clip(local_clip);
+        m_node->set_color(c);
+        m_node->raise_to_top();
+        m_node->set_enabled(true);
     }
 
     void Border::hide() noexcept {
-        if (m_rect) {
-            m_rect->set_enabled(false);
+        if (m_node) {
+            m_node->set_enabled(false);
         }
     }
 
@@ -218,7 +217,7 @@ namespace frost {
             if (surface) {
                 *surface = surf;
             }
-        } else if (node->type() != scene::NodeType::Rect) {
+        } else if (node->type() != scene::NodeType::Rect && node->type() != scene::NodeType::Border) {
             return nullptr;
         }
 

@@ -4,50 +4,27 @@
 
 #include <algorithm>
 #include <cmath>
-#include <limits>
 #include <utility>
 
 namespace frost::scene {
 
     namespace {
 
-        void compute_bounds(const Node* node, int origin_x, int origin_y, int& min_x, int& min_y, int& max_x,
-                            int& max_y, bool& has_any) noexcept {
-            if (!node) {
-                return;
+        [[nodiscard]] bool clipped_node_box(int ox, int oy, int w, int h, const std::optional<wlr_box>& clip,
+                                            wlr_box& out) noexcept {
+            if (w <= 0 || h <= 0) {
+                return false;
             }
-            if (node->type() == NodeType::Rect) {
-                const auto* r = static_cast<const Rect*>(node);
-                if (r->width() > 0 && r->height() > 0) {
-                    min_x = std::min(min_x, origin_x);
-                    min_y = std::min(min_y, origin_y);
-                    max_x = std::max(max_x, origin_x + r->width());
-                    max_y = std::max(max_y, origin_y + r->height());
-                    has_any = true;
+            out = {.x = ox, .y = oy, .width = w, .height = h};
+            if (clip) {
+                wlr_box c = *clip;
+                c.x += ox;
+                c.y += oy;
+                if (!wlr_box_intersection(&out, &out, &c)) {
+                    return false;
                 }
-                return;
             }
-            if (node->type() == NodeType::Buffer) {
-                const auto* b = static_cast<const Buffer*>(node);
-                const int w = b->effective_width();
-                const int h = b->effective_height();
-                if (w > 0 && h > 0) {
-                    min_x = std::min(min_x, origin_x);
-                    min_y = std::min(min_y, origin_y);
-                    max_x = std::max(max_x, origin_x + w);
-                    max_y = std::max(max_y, origin_y + h);
-                    has_any = true;
-                }
-                return;
-            }
-            const auto* t = static_cast<const Tree*>(node);
-            for (const Node* child : t->children()) {
-                if (!child->enabled()) {
-                    continue;
-                }
-                compute_bounds(child, origin_x + child->x(), origin_y + child->y(), min_x, min_y, max_x, max_y,
-                               has_any);
-            }
+            return true;
         }
 
         [[nodiscard]] bool point_in_rounded_box(const wlr_box& box, float radius, float power, double px,
@@ -82,6 +59,24 @@ namespace frost::scene {
 
     }
 
+    void Node::Bounds::include(int x, int y, int w, int h) noexcept {
+        if (w <= 0 || h <= 0) {
+            return;
+        }
+        if (!has_any) {
+            min_x = x;
+            min_y = y;
+            max_x = x + w;
+            max_y = y + h;
+            has_any = true;
+            return;
+        }
+        min_x = std::min(min_x, x);
+        min_y = std::min(min_y, y);
+        max_x = std::max(max_x, x + w);
+        max_y = std::max(max_y, y + h);
+    }
+
     Node::Node(NodeType type, Scene* scene, Tree* parent) noexcept : m_type(type), m_scene(scene), m_parent(parent) {
         wl_signal_init(&m_destroy_signal);
         if (m_parent) {
@@ -111,11 +106,6 @@ namespace frost::scene {
 
     void Node::propagate_scene(Scene* scene) noexcept {
         m_scene = scene;
-        if (m_type == NodeType::Tree) {
-            for (Node* child : static_cast<Tree*>(this)->m_children) {
-                child->propagate_scene(scene);
-            }
-        }
     }
 
     void Node::destroy() noexcept {
@@ -149,66 +139,19 @@ namespace frost::scene {
         if (!coords(ox, oy)) {
             return;
         }
+        damage_at(ox, oy);
+    }
 
-        if (m_type == NodeType::Rect) {
-            const auto* r = static_cast<const Rect*>(this);
-            if (r->width() <= 0 || r->height() <= 0) {
-                return;
-            }
-            wlr_box outer{.x = ox, .y = oy, .width = r->width(), .height = r->height()};
-            if (r->clip()) {
-                wlr_box c = *r->clip();
-                c.x += ox;
-                c.y += oy;
-                if (!wlr_box_intersection(&outer, &outer, &c)) {
-                    return;
-                }
-            }
-            const int bw = r->border_width();
-            if (bw > 0) {
-                const int inner_w = r->width() - (2 * bw);
-                const int inner_h = r->height() - (2 * bw);
-                const int edge =
-                    bw + ((r->corner_radius() > 0.0f) ? (static_cast<int>(std::ceil(r->corner_radius())) + 1) : 0);
-                if (inner_w > 2 && inner_h > 2 && (2 * edge) < r->width() && (2 * edge) < r->height()) {
-                    const auto damage_part = [&](const wlr_box& part) noexcept {
-                        wlr_box clipped{};
-                        if (wlr_box_intersection(&clipped, &part, &outer)) {
-                            m_scene->damage_box(clipped);
-                        }
-                    };
-                    const int mid_y = oy + bw;
-                    damage_part({.x = ox, .y = oy, .width = r->width(), .height = bw});
-                    damage_part({.x = ox, .y = oy + r->height() - bw, .width = r->width(), .height = bw});
-                    damage_part({.x = ox, .y = mid_y, .width = bw, .height = inner_h});
-                    damage_part({.x = ox + r->width() - bw, .y = mid_y, .width = bw, .height = inner_h});
-                    if (edge > bw) {
-                        const int csize = edge - bw;
-                        damage_part({.x = ox + bw, .y = mid_y, .width = csize, .height = csize});
-                        damage_part({.x = ox + r->width() - edge, .y = mid_y, .width = csize, .height = csize});
-                        damage_part({.x = ox + bw, .y = oy + r->height() - edge, .width = csize, .height = csize});
-                        damage_part({
-                            .x = ox + r->width() - edge,
-                            .y = oy + r->height() - edge,
-                            .width = csize,
-                            .height = csize,
-                        });
-                    }
-                    return;
-                }
-            }
-            m_scene->damage_box(outer);
-            return;
-        }
-
-        int min_x = std::numeric_limits<int>::max();
-        int min_y = std::numeric_limits<int>::max();
-        int max_x = std::numeric_limits<int>::min();
-        int max_y = std::numeric_limits<int>::min();
-        bool has_any = false;
-        compute_bounds(this, ox, oy, min_x, min_y, max_x, max_y, has_any);
-        if (has_any && max_x > min_x && max_y > min_y) {
-            m_scene->damage_box({.x = min_x, .y = min_y, .width = max_x - min_x, .height = max_y - min_y});
+    void Node::damage_at(int ox, int oy) const noexcept {
+        Bounds bounds{};
+        expand_bounds(ox, oy, bounds);
+        if (bounds.has_any && bounds.max_x > bounds.min_x && bounds.max_y > bounds.min_y) {
+            m_scene->damage_box({
+                .x = bounds.min_x,
+                .y = bounds.min_y,
+                .width = bounds.max_x - bounds.min_x,
+                .height = bounds.max_y - bounds.min_y,
+            });
         }
     }
 
@@ -354,8 +297,28 @@ namespace frost::scene {
         return new Rect(m_scene, this, w, h, color);
     }
 
+    Border* Tree::create_border() {
+        return new Border(m_scene, this);
+    }
+
     Buffer* Tree::create_buffer(wlr_buffer* buffer) {
         return new Buffer(m_scene, this, buffer);
+    }
+
+    void Tree::propagate_scene(Scene* scene) noexcept {
+        Node::propagate_scene(scene);
+        for (Node* child : m_children) {
+            child->propagate_scene(scene);
+        }
+    }
+
+    void Tree::expand_bounds(int origin_x, int origin_y, Bounds& bounds) const noexcept {
+        for (const Node* child : m_children) {
+            if (!child->enabled()) {
+                continue;
+            }
+            child->expand_bounds(origin_x + child->x(), origin_y + child->y(), bounds);
+        }
     }
 
     Node* Tree::node_at(double lx, double ly, double* sx, double* sy) const {
@@ -388,11 +351,11 @@ namespace frost::scene {
                 }
             }
         }
-        return node_at_impl(ox, oy, inherited_clip, lx, ly, sx, sy);
+        return hit_test(ox, oy, inherited_clip, lx, ly, sx, sy);
     }
 
-    Node* Tree::node_at_impl(int origin_x, int origin_y, const std::optional<wlr_box>& clip_box, double lx, double ly,
-                             double* sx, double* sy) const {
+    Node* Tree::hit_test(int origin_x, int origin_y, const std::optional<wlr_box>& clip_box, double lx, double ly,
+                         double* sx, double* sy) const noexcept {
         std::optional<wlr_box> eff_clip = clip_box;
         if (m_clip && !intersect_clip_box(eff_clip, *m_clip, origin_x, origin_y, eff_clip)) {
             return nullptr;
@@ -418,84 +381,8 @@ namespace frost::scene {
             }
             const int cx = origin_x + child->x();
             const int cy = origin_y + child->y();
-            if (child->type() == NodeType::Tree) {
-                if (Node* hit = static_cast<const Tree*>(child)->node_at_impl(cx, cy, eff_clip, lx, ly, sx, sy)) {
-                    return hit;
-                }
-            } else if (child->type() == NodeType::Rect) {
-                const auto* r = static_cast<const Rect*>(child);
-                const wlr_box box{.x = cx, .y = cy, .width = r->width(), .height = r->height()};
-                if (!wlr_box_contains_point(&box, lx, ly)) {
-                    continue;
-                }
-                if (r->clip()) {
-                    wlr_box c = *r->clip();
-                    c.x += cx;
-                    c.y += cy;
-                    if (!wlr_box_contains_point(&c, lx, ly)) {
-                        continue;
-                    }
-                }
-                if (const int bw = r->border_width(); bw > 0) {
-                    const float in_r = r->corner_radius();
-                    const float power = r->corner_power();
-                    const float out_r = (in_r > 0.0f) ? (in_r + static_cast<float>(bw)) : 0.0f;
-                    if (!point_in_rounded_box(box, out_r, power, lx, ly)) {
-                        continue;
-                    }
-                    const wlr_box inner{
-                        .x = cx + bw,
-                        .y = cy + bw,
-                        .width = std::max(0, r->width() - (2 * bw)),
-                        .height = std::max(0, r->height() - (2 * bw)),
-                    };
-                    if (inner.width > 0 && inner.height > 0 && point_in_rounded_box(inner, in_r, power, lx, ly)) {
-                        continue;
-                    }
-                }
-                if (sx) {
-                    *sx = lx - cx;
-                }
-                if (sy) {
-                    *sy = ly - cy;
-                }
-                return child;
-            } else if (child->type() == NodeType::Buffer) {
-                const auto* b = static_cast<const Buffer*>(child);
-                if (!b->raw_buffer() || b->opacity() <= 0.0f) {
-                    continue;
-                }
-                const int w = b->effective_width();
-                const int h = b->effective_height();
-                const wlr_box box{.x = cx, .y = cy, .width = w, .height = h};
-                if (!wlr_box_contains_point(&box, lx, ly)) {
-                    continue;
-                }
-                const double local_x = lx - cx;
-                const double local_y = ly - cy;
-                if (wlr_surface* surf = b->surface()) {
-                    const double surf_x =
-                        (surf->current.width > 0 && w > 0) ? (local_x * surf->current.width / w) : local_x;
-                    const double surf_y =
-                        (surf->current.height > 0 && h > 0) ? (local_y * surf->current.height / h) : local_y;
-                    if (!wlr_surface_point_accepts_input(surf, surf_x, surf_y)) {
-                        continue;
-                    }
-                    if (sx) {
-                        *sx = surf_x;
-                    }
-                    if (sy) {
-                        *sy = surf_y;
-                    }
-                    return child;
-                }
-                if (sx) {
-                    *sx = local_x;
-                }
-                if (sy) {
-                    *sy = local_y;
-                }
-                return child;
+            if (Node* hit = child->hit_test(cx, cy, eff_clip, lx, ly, sx, sy)) {
+                return hit;
             }
         }
         return nullptr;
@@ -513,6 +400,33 @@ namespace frost::scene {
             damage();
         }
         emit_destroy();
+    }
+
+    void Rect::damage_at(int ox, int oy) const noexcept {
+        wlr_box outer{};
+        if (clipped_node_box(ox, oy, m_width, m_height, m_clip, outer)) {
+            m_scene->damage_box(outer);
+        }
+    }
+
+    void Rect::expand_bounds(int origin_x, int origin_y, Bounds& bounds) const noexcept {
+        bounds.include(origin_x, origin_y, m_width, m_height);
+    }
+
+    Node* Rect::hit_test(int origin_x, int origin_y, const std::optional<wlr_box>& /*clip_box*/, double lx, double ly,
+                         double* sx, double* sy) const noexcept {
+        wlr_box hit_box{};
+        if (!clipped_node_box(origin_x, origin_y, m_width, m_height, m_clip, hit_box) ||
+            !wlr_box_contains_point(&hit_box, lx, ly)) {
+            return nullptr;
+        }
+        if (sx) {
+            *sx = lx - origin_x;
+        }
+        if (sy) {
+            *sy = ly - origin_y;
+        }
+        return const_cast<Rect*>(this);
     }
 
     void Rect::set_size(int w, int h) noexcept {
@@ -539,7 +453,134 @@ namespace frost::scene {
         }
     }
 
-    void Rect::set_border(int border_width, float inner_radius, float power) noexcept {
+    void Rect::set_clip(const std::optional<wlr_box>& clip) noexcept {
+        if (m_clip.has_value() == clip.has_value() && (!m_clip || wlr_box_equal(&*m_clip, &*clip))) {
+            return;
+        }
+        if (m_enabled) {
+            damage();
+        }
+        m_clip = clip;
+        if (m_enabled) {
+            damage();
+        }
+    }
+
+    Border::Border(Scene* scene, Tree* parent) noexcept : Node(NodeType::Border, scene, parent) {}
+
+    Border::~Border() {
+        if (m_enabled) {
+            damage();
+        }
+        emit_destroy();
+    }
+
+    void Border::damage_at(int ox, int oy) const noexcept {
+        if (m_border_width <= 0) {
+            return;
+        }
+        wlr_box outer{};
+        if (!clipped_node_box(ox, oy, m_width, m_height, m_clip, outer)) {
+            return;
+        }
+        const int bw = m_border_width;
+        const int inner_w = m_width - (2 * bw);
+        const int inner_h = m_height - (2 * bw);
+        const int edge = bw + ((m_corner_radius > 0.0f) ? (static_cast<int>(std::ceil(m_corner_radius)) + 1) : 0);
+        if (inner_w > 2 && inner_h > 2 && (2 * edge) < m_width && (2 * edge) < m_height) {
+            const auto damage_part = [&](const wlr_box& part) noexcept {
+                wlr_box clipped{};
+                if (wlr_box_intersection(&clipped, &part, &outer)) {
+                    m_scene->damage_box(clipped);
+                }
+            };
+            const int mid_y = oy + bw;
+            damage_part({.x = ox, .y = oy, .width = m_width, .height = bw});
+            damage_part({.x = ox, .y = oy + m_height - bw, .width = m_width, .height = bw});
+            damage_part({.x = ox, .y = mid_y, .width = bw, .height = inner_h});
+            damage_part({.x = ox + m_width - bw, .y = mid_y, .width = bw, .height = inner_h});
+            if (edge > bw) {
+                const int csize = edge - bw;
+                damage_part({.x = ox + bw, .y = mid_y, .width = csize, .height = csize});
+                damage_part({.x = ox + m_width - edge, .y = mid_y, .width = csize, .height = csize});
+                damage_part({.x = ox + bw, .y = oy + m_height - edge, .width = csize, .height = csize});
+                damage_part({
+                    .x = ox + m_width - edge,
+                    .y = oy + m_height - edge,
+                    .width = csize,
+                    .height = csize,
+                });
+            }
+            return;
+        }
+        m_scene->damage_box(outer);
+    }
+
+    void Border::expand_bounds(int origin_x, int origin_y, Bounds& bounds) const noexcept {
+        if (m_border_width > 0) {
+            bounds.include(origin_x, origin_y, m_width, m_height);
+        }
+    }
+
+    Node* Border::hit_test(int origin_x, int origin_y, const std::optional<wlr_box>& /*clip_box*/, double lx, double ly,
+                           double* sx, double* sy) const noexcept {
+        if (m_border_width <= 0) {
+            return nullptr;
+        }
+        wlr_box hit_box{};
+        if (!clipped_node_box(origin_x, origin_y, m_width, m_height, m_clip, hit_box) ||
+            !wlr_box_contains_point(&hit_box, lx, ly)) {
+            return nullptr;
+        }
+        const wlr_box box{.x = origin_x, .y = origin_y, .width = m_width, .height = m_height};
+        const float out_r = (m_corner_radius > 0.0f) ? (m_corner_radius + static_cast<float>(m_border_width)) : 0.0f;
+        if (!point_in_rounded_box(box, out_r, m_corner_power, lx, ly)) {
+            return nullptr;
+        }
+        const wlr_box inner{
+            .x = origin_x + m_border_width,
+            .y = origin_y + m_border_width,
+            .width = std::max(0, m_width - (2 * m_border_width)),
+            .height = std::max(0, m_height - (2 * m_border_width)),
+        };
+        if (inner.width > 0 && inner.height > 0 &&
+            point_in_rounded_box(inner, m_corner_radius, m_corner_power, lx, ly)) {
+            return nullptr;
+        }
+        if (sx) {
+            *sx = lx - origin_x;
+        }
+        if (sy) {
+            *sy = ly - origin_y;
+        }
+        return const_cast<Border*>(this);
+    }
+
+    void Border::set_size(int w, int h) noexcept {
+        if (m_width == w && m_height == h) {
+            return;
+        }
+        if (m_enabled) {
+            damage();
+        }
+        m_width = w;
+        m_height = h;
+        if (m_enabled) {
+            damage();
+        }
+    }
+
+    void Border::set_color(const std::array<float, 4>& color) noexcept {
+        if (m_color == color) {
+            return;
+        }
+        m_color = color;
+        if (m_enabled) {
+            damage();
+        }
+    }
+
+    void Border::set_border(int border_width, float inner_radius, float power) noexcept {
         const int bw = std::max(0, border_width);
         const float r = std::max(0.0f, inner_radius);
         const float p = std::clamp(power, 1.0f, 10.0f);
@@ -557,7 +598,7 @@ namespace frost::scene {
         }
     }
 
-    void Rect::set_clip(const std::optional<wlr_box>& clip) noexcept {
+    void Border::set_clip(const std::optional<wlr_box>& clip) noexcept {
         if (m_clip.has_value() == clip.has_value() && (!m_clip || wlr_box_equal(&*m_clip, &*clip))) {
             return;
         }
@@ -588,6 +629,48 @@ namespace frost::scene {
             wlr_buffer_unlock(m_buffer);
             m_buffer = nullptr;
         }
+    }
+
+    void Buffer::expand_bounds(int origin_x, int origin_y, Bounds& bounds) const noexcept {
+        bounds.include(origin_x, origin_y, effective_width(), effective_height());
+    }
+
+    Node* Buffer::hit_test(int origin_x, int origin_y, const std::optional<wlr_box>& /*clip_box*/, double lx, double ly,
+                           double* sx, double* sy) const noexcept {
+        if (!m_buffer || m_opacity <= 0.0f) {
+            return nullptr;
+        }
+        const int w = effective_width();
+        const int h = effective_height();
+        const wlr_box box{.x = origin_x, .y = origin_y, .width = w, .height = h};
+        if (!wlr_box_contains_point(&box, lx, ly)) {
+            return nullptr;
+        }
+        const double local_x = lx - origin_x;
+        const double local_y = ly - origin_y;
+        if (m_surface) {
+            const double surf_x =
+                (m_surface->current.width > 0 && w > 0) ? (local_x * m_surface->current.width / w) : local_x;
+            const double surf_y =
+                (m_surface->current.height > 0 && h > 0) ? (local_y * m_surface->current.height / h) : local_y;
+            if (!wlr_surface_point_accepts_input(m_surface, surf_x, surf_y)) {
+                return nullptr;
+            }
+            if (sx) {
+                *sx = surf_x;
+            }
+            if (sy) {
+                *sy = surf_y;
+            }
+            return const_cast<Buffer*>(this);
+        }
+        if (sx) {
+            *sx = local_x;
+        }
+        if (sy) {
+            *sy = local_y;
+        }
+        return const_cast<Buffer*>(this);
     }
 
     void Buffer::clear_surface(bool send_leave) noexcept {

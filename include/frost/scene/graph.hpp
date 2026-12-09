@@ -19,6 +19,7 @@ namespace frost::scene {
 
     class Tree;
     class Rect;
+    class Border;
     class Buffer;
     class SceneOutput;
 
@@ -32,6 +33,7 @@ namespace frost::scene {
     enum class NodeType : uint8_t {
         Tree,
         Rect,
+        Border,
         Buffer,
     };
 
@@ -75,10 +77,24 @@ namespace frost::scene {
         void destroy() noexcept;
 
     protected:
+        struct Bounds {
+            int min_x = 0;
+            int min_y = 0;
+            int max_x = 0;
+            int max_y = 0;
+            bool has_any = false;
+
+            void include(int x, int y, int w, int h) noexcept;
+        };
+
         Node(NodeType type, Scene* scene, Tree* parent) noexcept;
         void detach_from_parent() noexcept;
         void emit_destroy() noexcept;
-        void propagate_scene(Scene* scene) noexcept;
+        virtual void propagate_scene(Scene* scene) noexcept;
+        virtual void damage_at(int ox, int oy) const noexcept;
+        virtual void expand_bounds(int origin_x, int origin_y, Bounds& bounds) const noexcept = 0;
+        [[nodiscard]] virtual Node* hit_test(int origin_x, int origin_y, const std::optional<wlr_box>& clip_box,
+                                             double lx, double ly, double* sx, double* sy) const noexcept = 0;
 
         NodeType m_type;
         Scene* m_scene = nullptr;
@@ -116,6 +132,7 @@ namespace frost::scene {
 
         [[nodiscard]] Tree* create_tree();
         [[nodiscard]] Rect* create_rect(int w, int h, const std::array<float, 4>& color);
+        [[nodiscard]] Border* create_border();
         [[nodiscard]] Buffer* create_buffer(wlr_buffer* buffer);
 
         template <typename Fn>
@@ -131,12 +148,15 @@ namespace frost::scene {
 
         [[nodiscard]] Node* node_at(double lx, double ly, double* sx, double* sy) const;
 
+    protected:
+        void propagate_scene(Scene* scene) noexcept override;
+        void expand_bounds(int origin_x, int origin_y, Bounds& bounds) const noexcept override;
+        [[nodiscard]] Node* hit_test(int origin_x, int origin_y, const std::optional<wlr_box>& clip_box, double lx,
+                                     double ly, double* sx, double* sy) const noexcept override;
+
     private:
         template <typename Fn>
         void for_each_buffer_impl(int origin_x, int origin_y, const Fn& fn) const;
-
-        [[nodiscard]] Node* node_at_impl(int origin_x, int origin_y, const std::optional<wlr_box>& clip_box, double lx,
-                                         double ly, double* sx, double* sy) const;
 
         std::vector<Node*> m_children;
         std::optional<wlr_box> m_clip;
@@ -160,6 +180,38 @@ namespace frost::scene {
         [[nodiscard]] int width() const noexcept { return m_width; }
         [[nodiscard]] int height() const noexcept { return m_height; }
         [[nodiscard]] const std::array<float, 4>& color() const noexcept { return m_color; }
+        [[nodiscard]] const std::optional<wlr_box>& clip() const noexcept { return m_clip; }
+
+        void set_size(int w, int h) noexcept;
+        void set_color(const std::array<float, 4>& color) noexcept;
+        void set_clip(const std::optional<wlr_box>& clip) noexcept;
+
+    protected:
+        void damage_at(int ox, int oy) const noexcept override;
+        void expand_bounds(int origin_x, int origin_y, Bounds& bounds) const noexcept override;
+        [[nodiscard]] Node* hit_test(int origin_x, int origin_y, const std::optional<wlr_box>& clip_box, double lx,
+                                     double ly, double* sx, double* sy) const noexcept override;
+
+    private:
+        int m_width = 0;
+        int m_height = 0;
+        std::array<float, 4> m_color{0.0f, 0.0f, 0.0f, 0.0f};
+        std::optional<wlr_box> m_clip;
+    };
+
+    class Border final : public Node {
+    public:
+        Border(Scene* scene, Tree* parent) noexcept;
+        ~Border() override;
+
+        Border(const Border&) = delete;
+        Border& operator=(const Border&) = delete;
+        Border(Border&&) = delete;
+        Border& operator=(Border&&) = delete;
+
+        [[nodiscard]] int width() const noexcept { return m_width; }
+        [[nodiscard]] int height() const noexcept { return m_height; }
+        [[nodiscard]] const std::array<float, 4>& color() const noexcept { return m_color; }
         [[nodiscard]] int border_width() const noexcept { return m_border_width; }
         [[nodiscard]] float corner_radius() const noexcept { return m_corner_radius; }
         [[nodiscard]] float corner_power() const noexcept { return m_corner_power; }
@@ -169,6 +221,12 @@ namespace frost::scene {
         void set_color(const std::array<float, 4>& color) noexcept;
         void set_border(int border_width, float inner_radius, float power = 2.0f) noexcept;
         void set_clip(const std::optional<wlr_box>& clip) noexcept;
+
+    protected:
+        void damage_at(int ox, int oy) const noexcept override;
+        void expand_bounds(int origin_x, int origin_y, Bounds& bounds) const noexcept override;
+        [[nodiscard]] Node* hit_test(int origin_x, int origin_y, const std::optional<wlr_box>& clip_box, double lx,
+                                     double ly, double* sx, double* sy) const noexcept override;
 
     private:
         int m_width = 0;
@@ -238,6 +296,11 @@ namespace frost::scene {
         [[nodiscard]] Buffer* clone_into(Tree* parent) const;
         [[nodiscard]] wlr_texture* acquire_texture(wlr_renderer* renderer) noexcept;
         void sync_output_enter(wlr_output* output, bool visible, int overlap_area = 0) noexcept;
+
+    protected:
+        void expand_bounds(int origin_x, int origin_y, Bounds& bounds) const noexcept override;
+        [[nodiscard]] Node* hit_test(int origin_x, int origin_y, const std::optional<wlr_box>& clip_box, double lx,
+                                     double ly, double* sx, double* sy) const noexcept override;
 
     private:
         struct EnteredOutput {

@@ -216,14 +216,19 @@ namespace frost {
             EXPECT_FALSE(root.round_clip().has_value());
         }
 
-        TEST(SceneGraphTest, RectBorderHitTestsRingNotInterior) {
+        TEST(SceneGraphTest, BorderNodeHitTestsRingNotInterior) {
             scene::Tree root(nullptr, nullptr);
-            scene::Rect* ring = root.create_rect(100, 100, k_opaque);
+            scene::Border* ring = root.create_border();
+            ring->set_size(100, 100);
+            ring->set_color(k_opaque);
             ring->set_border(10, 0.0f, 2.0f);
 
             EXPECT_EQ(root.node_at(5.0, 50.0, nullptr, nullptr), ring);
             EXPECT_EQ(root.node_at(95.0, 50.0, nullptr, nullptr), ring);
             EXPECT_EQ(root.node_at(50.0, 50.0, nullptr, nullptr), nullptr);
+
+            ring->set_border(0, 0.0f, 2.0f);
+            EXPECT_EQ(root.node_at(5.0, 50.0, nullptr, nullptr), nullptr);
         }
 
         TEST(SceneGraphTest, DestroyEmitsSignalAndCleansUpAttachmentAndChildren) {
@@ -260,7 +265,9 @@ namespace frost {
 
         TEST(SceneGraphTest, RoundedHollowBorderHitTestsRingAndExcludesCornersAndInterior) {
             scene::Tree root(nullptr, nullptr);
-            scene::Rect* rounded_ring = root.create_rect(100, 100, k_opaque);
+            scene::Border* rounded_ring = root.create_border();
+            rounded_ring->set_size(100, 100);
+            rounded_ring->set_color(k_opaque);
             rounded_ring->set_border(10, 20.0f, 2.0f);
 
             EXPECT_EQ(root.node_at(2.0, 2.0, nullptr, nullptr), nullptr);
@@ -398,9 +405,9 @@ namespace frost {
             Border border;
             border.init(&root);
             ASSERT_EQ(root.children().size(), 2U);
-            ASSERT_EQ(root.children().back()->type(), scene::NodeType::Rect);
-            auto* border_rect = static_cast<scene::Rect*>(root.children().back());
-            EXPECT_FALSE(border_rect->enabled());
+            ASSERT_EQ(root.children().back()->type(), scene::NodeType::Border);
+            auto* border_node = static_cast<scene::Border*>(root.children().back());
+            EXPECT_FALSE(border_node->enabled());
 
             content->raise_to_top();
             EXPECT_EQ(root.children().back(), content);
@@ -409,17 +416,17 @@ namespace frost {
             const wlr_box clip{.x = 0, .y = 0, .width = 100, .height = 100};
             border.update(200, 100, 4, color, 0.5f, 8.0f, 2.5f, &clip);
 
-            EXPECT_TRUE(border_rect->enabled());
-            EXPECT_EQ(border_rect->x(), -4);
-            EXPECT_EQ(border_rect->y(), -4);
-            EXPECT_EQ(border_rect->width(), 208);
-            EXPECT_EQ(border_rect->height(), 108);
-            EXPECT_EQ(border_rect->border_width(), 4);
-            EXPECT_FLOAT_EQ(border_rect->corner_radius(), 8.0f);
-            EXPECT_FLOAT_EQ(border_rect->corner_power(), 2.5f);
-            EXPECT_EQ(root.children().back(), border_rect);
+            EXPECT_TRUE(border_node->enabled());
+            EXPECT_EQ(border_node->x(), -4);
+            EXPECT_EQ(border_node->y(), -4);
+            EXPECT_EQ(border_node->width(), 208);
+            EXPECT_EQ(border_node->height(), 108);
+            EXPECT_EQ(border_node->border_width(), 4);
+            EXPECT_FLOAT_EQ(border_node->corner_radius(), 8.0f);
+            EXPECT_FLOAT_EQ(border_node->corner_power(), 2.5f);
+            EXPECT_EQ(root.children().back(), border_node);
 
-            const auto& local_clip = border_rect->clip();
+            const auto& local_clip = border_node->clip();
             if (!local_clip) {
                 FAIL() << "expected border clip to be set";
             }
@@ -428,10 +435,10 @@ namespace frost {
             EXPECT_EQ(local_clip->width, 100);
             EXPECT_EQ(local_clip->height, 100);
 
-            EXPECT_FLOAT_EQ(border_rect->color()[0], 0.25f);
-            EXPECT_FLOAT_EQ(border_rect->color()[1], 0.125f);
-            EXPECT_FLOAT_EQ(border_rect->color()[2], 0.5f);
-            EXPECT_FLOAT_EQ(border_rect->color()[3], 0.4f);
+            EXPECT_FLOAT_EQ(border_node->color()[0], 0.25f);
+            EXPECT_FLOAT_EQ(border_node->color()[1], 0.125f);
+            EXPECT_FLOAT_EQ(border_node->color()[2], 0.5f);
+            EXPECT_FLOAT_EQ(border_node->color()[3], 0.4f);
         }
 
         TEST(BorderTest, HideAndInvalidInputsDisableBorder) {
@@ -439,31 +446,31 @@ namespace frost {
             Border border;
             border.init(&root);
             ASSERT_EQ(root.children().size(), 1U);
-            ASSERT_EQ(root.children().back()->type(), scene::NodeType::Rect);
-            auto* border_rect = static_cast<scene::Rect*>(root.children().back());
+            ASSERT_EQ(root.children().back()->type(), scene::NodeType::Border);
+            auto* border_node = static_cast<scene::Border*>(root.children().back());
 
             const std::array<float, 4> color{0.5f, 0.25f, 1.0f, 0.8f};
 
             border.update(200, 100, 4, color, 1.0f, 0.0f, 2.0f, nullptr);
-            EXPECT_TRUE(border_rect->enabled());
+            EXPECT_TRUE(border_node->enabled());
             border.hide();
-            EXPECT_FALSE(border_rect->enabled());
+            EXPECT_FALSE(border_node->enabled());
 
             border.update(200, 100, 4, color, 1.0f, 0.0f, 2.0f, nullptr);
-            EXPECT_TRUE(border_rect->enabled());
+            EXPECT_TRUE(border_node->enabled());
             const wlr_box disjoint{.x = 500, .y = 500, .width = 10, .height = 10};
             border.update(200, 100, 4, color, 1.0f, 0.0f, 2.0f, &disjoint);
-            EXPECT_FALSE(border_rect->enabled());
+            EXPECT_FALSE(border_node->enabled());
 
             border.update(200, 100, 4, color, 1.0f, 0.0f, 2.0f, nullptr);
-            EXPECT_TRUE(border_rect->enabled());
+            EXPECT_TRUE(border_node->enabled());
             border.update(200, 100, 0, color, 1.0f, 0.0f, 2.0f, nullptr);
-            EXPECT_FALSE(border_rect->enabled());
+            EXPECT_FALSE(border_node->enabled());
 
             border.update(200, 100, 4, color, 1.0f, 0.0f, 2.0f, nullptr);
-            EXPECT_TRUE(border_rect->enabled());
+            EXPECT_TRUE(border_node->enabled());
             border.update(200, 100, 4, color, 0.0f, 0.0f, 2.0f, nullptr);
-            EXPECT_FALSE(border_rect->enabled());
+            EXPECT_FALSE(border_node->enabled());
         }
 
     }
