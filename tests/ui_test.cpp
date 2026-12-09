@@ -1,5 +1,6 @@
 #include "frost/config.hpp"
 #include "frost/ui/notification.hpp"
+#include "frost/ui/overlay.hpp"
 #include "frost/ui/render.hpp"
 
 #include <drm_fourcc.h>
@@ -213,6 +214,15 @@ namespace frost::ui {
             EXPECT_NE(many_markup.find("(+2 more)"), std::string::npos);
             EXPECT_TRUE(
                 static_cast<bool>(render_text_box({.markup = many_markup, .padding = 10, .padding_x = 14}, 1.0f)));
+        }
+
+        TEST(UiOverlayTest, FitExtentPreservesFittingSizesAndScalesDownProportionally) {
+            EXPECT_EQ(fit_extent(400, 200, 800, 600), (std::pair{400, 200}));
+            EXPECT_EQ(fit_extent(400, 200, 200, 200), (std::pair{200, 100}));
+            EXPECT_EQ(fit_extent(400, 200, 800, 50), (std::pair{100, 50}));
+            EXPECT_EQ(fit_extent(1000, 1, 10, 10), (std::pair{10, 1}));
+            EXPECT_EQ(fit_extent(0, -5, 100, 100), (std::pair{1, 1}));
+            EXPECT_EQ(fit_extent(300, 150, 0, 100), (std::pair{300, 150}));
         }
 
     }
