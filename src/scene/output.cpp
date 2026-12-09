@@ -10,34 +10,34 @@
 
 namespace frost::scene {
 
-    namespace {
-
-        struct RenderItem {
-            enum class Kind : uint8_t {
-                Rect,
-                Border,
-                Buffer,
-            };
-
-            Kind kind = Kind::Rect;
-            const Rect* rect = nullptr;
-            const Border* border = nullptr;
-            Buffer* buffer = nullptr;
-            wlr_texture* texture = nullptr;
-            wlr_box dst_box{};
-            wlr_box inner_box{};
-            float outer_radius = 0.0f;
-            float inner_radius = 0.0f;
-            float corner_power = 2.0f;
-            wlr_fbox src_box{};
-            std::optional<wlr_box> clip_phys;
-            std::optional<render::RoundClip> round_clip;
-            bool clipped = false;
-            bool has_opaque = false;
-            bool fully_opaque = false;
-            PixmanRegion opaque_phys;
-            PixmanRegion visible_damage;
+    struct RenderItem {
+        enum class Kind : uint8_t {
+            Rect,
+            Border,
+            Buffer,
         };
+
+        Kind kind = Kind::Rect;
+        const Rect* rect = nullptr;
+        const Border* border = nullptr;
+        Buffer* buffer = nullptr;
+        wlr_texture* texture = nullptr;
+        wlr_box dst_box{};
+        wlr_box inner_box{};
+        float outer_radius = 0.0f;
+        float inner_radius = 0.0f;
+        float corner_power = 2.0f;
+        wlr_fbox src_box{};
+        std::optional<wlr_box> clip_phys;
+        std::optional<render::RoundClip> round_clip;
+        bool clipped = false;
+        bool has_opaque = false;
+        bool fully_opaque = false;
+        PixmanRegion opaque_phys;
+        PixmanRegion visible_damage;
+    };
+
+    namespace {
 
         [[nodiscard]] wlr_box scale_box_outward(const wlr_box& box, float scale) noexcept {
             const int x1 = static_cast<int>(std::floor(static_cast<double>(box.x) * scale));
@@ -419,6 +419,40 @@ namespace frost::scene {
             walk_visible_nodes(tree, 0, 0, std::nullopt, std::nullopt, out_box, wlr_out, on_rect, on_border, on_buffer);
         }
 
+        [[nodiscard]] PixmanRegion compute_visible_damage(std::span<RenderItem> items,
+                                                          PixmanRegion& frame_damage) noexcept {
+            PixmanRegion remaining;
+            pixman_region32_copy(remaining.get(), frame_damage.get());
+
+            for (auto it = items.rbegin(); it != items.rend(); ++it) {
+                if (!remaining.not_empty()) {
+                    break;
+                }
+                if (it->kind == RenderItem::Kind::Buffer && !it->texture) {
+                    continue;
+                }
+                const wlr_box& clip_box = it->clip_phys ? *it->clip_phys : it->dst_box;
+                if (clip_box.width <= 0 || clip_box.height <= 0) {
+                    continue;
+                }
+                PixmanRegion item_bounds(clip_box);
+                if (it->kind == RenderItem::Kind::Border && it->inner_box.width > 2 && it->inner_box.height > 2) {
+                    PixmanRegion hollow(it->inner_box.x + 1, it->inner_box.y + 1, it->inner_box.width - 2,
+                                        it->inner_box.height - 2);
+                    if (it->inner_radius > 0.0f) {
+                        subtract_rounded_corners(hollow.get(), it->inner_box, it->inner_radius);
+                    }
+                    pixman_region32_subtract(item_bounds.get(), item_bounds.get(), hollow.get());
+                }
+                pixman_region32_intersect(it->visible_damage.get(), remaining.get(), item_bounds.get());
+
+                if (it->has_opaque && it->opaque_phys.not_empty()) {
+                    pixman_region32_subtract(remaining.get(), remaining.get(), it->opaque_phys.get());
+                }
+            }
+            return remaining;
+        }
+
         struct FrameDoneEntry {
             const Buffer* buffer = nullptr;
             int origin_x = 0;
@@ -521,6 +555,43 @@ namespace frost::scene {
             wlr_color_transform_unref(m_sw_gamma_transform);
             m_sw_gamma_transform = nullptr;
         }
+    }
+
+    void SceneOutput::fail_gamma_control() noexcept {
+        clear_sw_gamma_transform();
+        if (wlr_gamma_control_v1* ctrl = std::exchange(m_gamma_control, nullptr)) {
+            wlr_gamma_control_v1_send_failed_and_destroy(ctrl);
+        }
+    }
+
+    bool SceneOutput::apply_gamma_control(wlr_output_state* state) noexcept {
+        if (!m_gamma_dirty) {
+            return false;
+        }
+        m_gamma_dirty = false;
+        clear_sw_gamma_transform();
+        const size_t hw_gamma_size = wlr_output_get_gamma_size(m_output);
+        if (m_gamma_control) {
+            if (hw_gamma_size > 0) {
+                if (!wlr_gamma_control_v1_apply(m_gamma_control, state)) {
+                    fail_gamma_control();
+                    return false;
+                }
+                m_pending_gamma_commit = true;
+                return true;
+            }
+            m_sw_gamma_transform = wlr_gamma_control_v1_get_color_transform(m_gamma_control);
+            if (!m_sw_gamma_transform) {
+                fail_gamma_control();
+            }
+            return false;
+        }
+        if (hw_gamma_size > 0) {
+            wlr_gamma_control_v1_apply(nullptr, state);
+            m_pending_gamma_commit = true;
+            return true;
+        }
+        return false;
     }
 
     void SceneOutput::destroy_timelines() noexcept {
@@ -729,8 +800,7 @@ namespace frost::scene {
         }
         if (m_pending_gamma_commit) {
             if (m_gamma_control) {
-                wlr_gamma_control_v1_send_failed_and_destroy(m_gamma_control);
-                m_gamma_control = nullptr;
+                fail_gamma_control();
             } else {
                 m_gamma_dirty = true;
             }
@@ -739,261 +809,100 @@ namespace frost::scene {
         damage_whole();
     }
 
-    bool SceneOutput::build_state(wlr_output_state* state) {
-        if (!m_output || !m_output->enabled || !m_output->renderer || !state) {
-            return false;
-        }
-        if (m_layout_output) {
-            m_x = m_layout_output->x;
-            m_y = m_layout_output->y;
-        }
-
-        int eff_w = 0;
-        int eff_h = 0;
-        wlr_output_effective_resolution(m_output, &eff_w, &eff_h);
-        if (eff_w <= 0 || eff_h <= 0) {
-            return false;
-        }
-
-        const int phys_w = m_output->width;
-        const int phys_h = m_output->height;
-        int eff_px_w = 0;
-        int eff_px_h = 0;
-        wlr_output_transformed_resolution(m_output, &eff_px_w, &eff_px_h);
-        const wlr_box out_box{.x = m_x, .y = m_y, .width = eff_w, .height = eff_h};
-
-        const size_t hw_gamma_size = wlr_output_get_gamma_size(m_output);
-        bool gamma_applied_this_build = false;
-        if (m_gamma_dirty) {
-            m_gamma_dirty = false;
-            clear_sw_gamma_transform();
-            if (m_gamma_control) {
-                if (hw_gamma_size > 0) {
-                    if (!wlr_gamma_control_v1_apply(m_gamma_control, state)) {
-                        wlr_gamma_control_v1_send_failed_and_destroy(m_gamma_control);
-                        m_gamma_control = nullptr;
-                    } else {
-                        m_pending_gamma_commit = true;
-                        gamma_applied_this_build = true;
-                    }
-                } else {
-                    m_sw_gamma_transform = wlr_gamma_control_v1_get_color_transform(m_gamma_control);
-                    if (!m_sw_gamma_transform) {
-                        wlr_gamma_control_v1_send_failed_and_destroy(m_gamma_control);
-                        m_gamma_control = nullptr;
-                    }
-                }
-            } else if (hw_gamma_size > 0) {
-                wlr_gamma_control_v1_apply(nullptr, state);
-                m_pending_gamma_commit = true;
-                gamma_applied_this_build = true;
-            }
-        }
-        auto rollback_gamma = [&] noexcept {
-            if (gamma_applied_this_build) {
-                m_gamma_dirty = true;
-                m_pending_gamma_commit = false;
-            }
-        };
-
-        std::vector<RenderItem> items;
-        if (m_scene.root()) {
-            collect_items(m_scene.root(), out_box, m_output, eff_px_w, eff_px_h, items);
-        }
-
-        wlr_surface* scanout_candidate_surface = nullptr;
+    bool SceneOutput::try_direct_scanout(wlr_output_state* state, std::span<const RenderItem> items, int phys_w,
+                                         int phys_h, wlr_surface*& candidate_surface) noexcept {
+        candidate_surface = nullptr;
         constexpr uint32_t scanout_blocked_mask =
             WLR_OUTPUT_STATE_MODE | WLR_OUTPUT_STATE_ENABLED | WLR_OUTPUT_STATE_RENDER_FORMAT;
-        if ((state->committed & scanout_blocked_mask) == 0 && !m_sw_gamma_transform && !m_output->image_description &&
-            wlr_output_is_direct_scanout_allowed(m_output) && !items.empty() &&
-            items.back().kind == RenderItem::Kind::Buffer && items.back().buffer) {
-            auto& top = items.back();
-            wlr_buffer* scan_buf = top.buffer->raw_buffer();
-            if (auto* client_buf = scan_buf ? wlr_client_buffer_get(scan_buf) : nullptr;
-                client_buf && client_buf->source && client_buf->source->n_locks > 0) {
-                scan_buf = client_buf->source;
-            }
-            const bool covers_full =
-                top.dst_box.x == 0 && top.dst_box.y == 0 && top.dst_box.width == phys_w && top.dst_box.height == phys_h;
-            if (scan_buf && covers_full && !top.clipped && top.fully_opaque && top.buffer->opacity() >= 1.0f &&
-                top.buffer->transform() == m_output->transform && scan_buf->width == phys_w &&
-                scan_buf->height == phys_h && is_default_scanout_color(top.buffer)) {
-                const bool full_src =
-                    wlr_fbox_empty(&top.src_box) || (top.src_box.x == 0.0 && top.src_box.y == 0.0 &&
-                                                     top.src_box.width == static_cast<double>(scan_buf->width) &&
-                                                     top.src_box.height == static_cast<double>(scan_buf->height));
-                if (full_src) {
-                    bool sync_ok = true;
-                    wlr_drm_syncobj_timeline* wait_timeline = nullptr;
-                    uint64_t wait_point = 0;
-                    wlr_linux_drm_syncobj_surface_v1_state* sync_state = nullptr;
-                    scanout_candidate_surface = top.buffer->surface();
-                    if (scanout_candidate_surface) {
-                        sync_state = wlr_linux_drm_syncobj_v1_get_surface_state(scanout_candidate_surface);
-                        if (sync_state && sync_state->acquire_timeline) {
-                            if (m_output->backend && m_output->backend->features.timeline && m_out_timeline) {
-                                wait_timeline = sync_state->acquire_timeline;
-                                wait_point = sync_state->acquire_point;
-                            } else {
-                                sync_ok = false;
-                            }
-                        }
-                    }
+        if ((state->committed & scanout_blocked_mask) != 0 || m_sw_gamma_transform || m_output->image_description ||
+            !wlr_output_is_direct_scanout_allowed(m_output) || items.empty() ||
+            items.back().kind != RenderItem::Kind::Buffer || !items.back().buffer) {
+            return false;
+        }
 
-                    if (sync_ok) {
-                        wlr_output_state pending;
-                        wlr_output_state_init(&pending);
-                        if (wlr_output_state_copy(&pending, state)) {
-                            if (wait_timeline) {
-                                wlr_output_state_set_wait_timeline(&pending, wait_timeline, wait_point);
-                            }
-                            bool set_signal_timeline = false;
-                            uint64_t next_out_point = 0;
-                            if (m_out_timeline) {
-                                next_out_point = m_out_point + 1;
-                                wlr_output_state_set_signal_timeline(&pending, m_out_timeline, next_out_point);
-                                set_signal_timeline = true;
-                            }
-                            wlr_output_state_set_buffer(&pending, scan_buf);
-                            if (wlr_output_test_state(m_output, &pending) && wlr_output_state_copy(state, &pending)) {
-                                wlr_output_state_finish(&pending);
-                                if (set_signal_timeline) {
-                                    m_out_point = next_out_point;
-                                    m_pending_out_point = m_out_point;
-                                }
-                                note_scanout_candidate(scanout_candidate_surface);
-                                if (scanout_candidate_surface) {
-                                    wlr_presentation_surface_scanned_out_on_output(scanout_candidate_surface, m_output);
-                                    if (set_signal_timeline && sync_state) {
-                                        wlr_linux_drm_syncobj_v1_state_add_release_point(
-                                            sync_state, m_out_timeline, m_out_point, m_output->event_loop);
-                                    }
-                                }
-                                m_prev_scanout = true;
-                                m_force_damage = false;
-                                pixman_region32_clear(&m_damage_ring.current);
-                                return true;
-                            }
-                        }
-                        wlr_output_state_finish(&pending);
+        const auto& top = items.back();
+        wlr_buffer* scan_buf = top.buffer->raw_buffer();
+        if (auto* client_buf = scan_buf ? wlr_client_buffer_get(scan_buf) : nullptr;
+            client_buf && client_buf->source && client_buf->source->n_locks > 0) {
+            scan_buf = client_buf->source;
+        }
+        const bool covers_full =
+            top.dst_box.x == 0 && top.dst_box.y == 0 && top.dst_box.width == phys_w && top.dst_box.height == phys_h;
+        if (!scan_buf || !covers_full || top.clipped || !top.fully_opaque || top.buffer->opacity() < 1.0f ||
+            top.buffer->transform() != m_output->transform || scan_buf->width != phys_w || scan_buf->height != phys_h ||
+            !is_default_scanout_color(top.buffer)) {
+            return false;
+        }
+
+        const bool full_src =
+            wlr_fbox_empty(&top.src_box) || (top.src_box.x == 0.0 && top.src_box.y == 0.0 &&
+                                             top.src_box.width == static_cast<double>(scan_buf->width) &&
+                                             top.src_box.height == static_cast<double>(scan_buf->height));
+        if (!full_src) {
+            return false;
+        }
+
+        wlr_drm_syncobj_timeline* wait_timeline = nullptr;
+        uint64_t wait_point = 0;
+        wlr_linux_drm_syncobj_surface_v1_state* sync_state = nullptr;
+        candidate_surface = top.buffer->surface();
+        if (candidate_surface) {
+            sync_state = wlr_linux_drm_syncobj_v1_get_surface_state(candidate_surface);
+            if (sync_state && sync_state->acquire_timeline) {
+                if (!m_output->backend || !m_output->backend->features.timeline || !m_out_timeline) {
+                    return false;
+                }
+                wait_timeline = sync_state->acquire_timeline;
+                wait_point = sync_state->acquire_point;
+            }
+        }
+
+        wlr_output_state pending;
+        wlr_output_state_init(&pending);
+        if (wlr_output_state_copy(&pending, state)) {
+            if (wait_timeline) {
+                wlr_output_state_set_wait_timeline(&pending, wait_timeline, wait_point);
+            }
+            bool set_signal_timeline = false;
+            uint64_t next_out_point = 0;
+            if (m_out_timeline) {
+                next_out_point = m_out_point + 1;
+                wlr_output_state_set_signal_timeline(&pending, m_out_timeline, next_out_point);
+                set_signal_timeline = true;
+            }
+            wlr_output_state_set_buffer(&pending, scan_buf);
+            if (wlr_output_test_state(m_output, &pending) && wlr_output_state_copy(state, &pending)) {
+                wlr_output_state_finish(&pending);
+                if (set_signal_timeline) {
+                    m_out_point = next_out_point;
+                    m_pending_out_point = m_out_point;
+                }
+                note_scanout_candidate(candidate_surface);
+                if (candidate_surface) {
+                    wlr_presentation_surface_scanned_out_on_output(candidate_surface, m_output);
+                    if (set_signal_timeline && sync_state) {
+                        wlr_linux_drm_syncobj_v1_state_add_release_point(sync_state, m_out_timeline, m_out_point,
+                                                                         m_output->event_loop);
                     }
                 }
+                m_prev_scanout = true;
+                m_force_damage = false;
+                pixman_region32_clear(&m_damage_ring.current);
+                return true;
             }
         }
+        wlr_output_state_finish(&pending);
+        return false;
+    }
 
-        note_scanout_candidate(scanout_candidate_surface);
-
-        if (m_prev_scanout) {
-            m_prev_scanout = false;
-            m_force_damage = true;
-            wlr_damage_ring_add_whole(&m_damage_ring);
-        }
-
-        if (!wlr_output_configure_primary_swapchain(m_output, state, &m_output->swapchain)) {
-            rollback_gamma();
-            damage_whole();
-            return false;
-        }
-
-        wlr_buffer* buffer = wlr_swapchain_acquire(m_output->swapchain);
-        if (!buffer) {
-            rollback_gamma();
-            damage_whole();
-            return false;
-        }
-
-        PixmanRegion commit_damage;
-        pixman_region32_copy(commit_damage.get(), &m_damage_ring.current);
-
-        PixmanRegion frame_damage;
-        wlr_damage_ring_rotate_buffer(&m_damage_ring, buffer, frame_damage.get());
-
-        if (m_force_damage) {
-            m_force_damage = false;
-            pixman_region32_union_rect(frame_damage.get(), frame_damage.get(), 0, 0,
-                                       static_cast<unsigned>(buffer->width), static_cast<unsigned>(buffer->height));
-            pixman_region32_union_rect(commit_damage.get(), commit_damage.get(), 0, 0,
-                                       static_cast<unsigned>(buffer->width), static_cast<unsigned>(buffer->height));
-        }
-
-        PixmanRegion buf_bounds(0, 0, buffer->width, buffer->height);
-        pixman_region32_intersect(frame_damage.get(), frame_damage.get(), buf_bounds.get());
-        pixman_region32_intersect(commit_damage.get(), commit_damage.get(), buf_bounds.get());
-
-        for (auto& item : items) {
-            if (item.kind == RenderItem::Kind::Buffer && item.buffer) {
-                item.texture = item.buffer->acquire_texture(m_output->renderer);
-                if (!item.texture) {
-                    item.has_opaque = false;
-                    item.fully_opaque = false;
-                }
-            }
-        }
-
-        PixmanRegion remaining;
-        pixman_region32_copy(remaining.get(), frame_damage.get());
-
-        for (auto it = items.rbegin(); it != items.rend(); ++it) {
-            if (!remaining.not_empty()) {
-                break;
-            }
-            if (it->kind == RenderItem::Kind::Buffer && !it->texture) {
-                continue;
-            }
-            const wlr_box& clip_box = it->clip_phys ? *it->clip_phys : it->dst_box;
-            if (clip_box.width <= 0 || clip_box.height <= 0) {
-                continue;
-            }
-            PixmanRegion item_bounds(clip_box);
-            if (it->kind == RenderItem::Kind::Border && it->inner_box.width > 2 && it->inner_box.height > 2) {
-                PixmanRegion hollow(it->inner_box.x + 1, it->inner_box.y + 1, it->inner_box.width - 2,
-                                    it->inner_box.height - 2);
-                if (it->inner_radius > 0.0f) {
-                    subtract_rounded_corners(hollow.get(), it->inner_box, it->inner_radius);
-                }
-                pixman_region32_subtract(item_bounds.get(), item_bounds.get(), hollow.get());
-            }
-            pixman_region32_intersect(it->visible_damage.get(), remaining.get(), item_bounds.get());
-
-            if (it->has_opaque && it->opaque_phys.not_empty()) {
-                pixman_region32_subtract(remaining.get(), remaining.get(), it->opaque_phys.get());
-            }
-        }
-
-        wlr_buffer_pass_options pass_opts{};
-        pass_opts.color_transform = m_sw_gamma_transform;
-        const bool use_explicit_sync = (m_in_timeline != nullptr && m_out_timeline != nullptr);
-        const uint64_t next_in_point = use_explicit_sync ? (m_in_point + 1) : 0;
-        if (use_explicit_sync) {
-            pass_opts.signal_timeline = m_in_timeline;
-            pass_opts.signal_point = next_in_point;
-        }
-
-        auto fail_sw_gamma = [&] noexcept {
-            clear_sw_gamma_transform();
-            if (wlr_gamma_control_v1* ctrl = std::exchange(m_gamma_control, nullptr)) {
-                wlr_gamma_control_v1_send_failed_and_destroy(ctrl);
-            }
-        };
-
-        wlr_render_pass* pass = wlr_renderer_begin_buffer_pass(m_output->renderer, buffer, &pass_opts);
-        if (!pass && m_sw_gamma_transform) {
-            fail_sw_gamma();
-            pass_opts.color_transform = nullptr;
-            pass = wlr_renderer_begin_buffer_pass(m_output->renderer, buffer, &pass_opts);
-        }
-        if (!pass) {
-            wlr_buffer_unlock(buffer);
-            rollback_gamma();
-            damage_whole();
-            return false;
-        }
-
-        if (remaining.not_empty()) {
+    void SceneOutput::record_render_pass(wlr_render_pass* pass, std::span<RenderItem> items,
+                                         pixman_region32_t* remaining, pixman_region32_t* frame_damage,
+                                         wlr_buffer* buffer) const noexcept {
+        if (pixman_region32_not_empty(remaining)) {
             wlr_render_rect_options bg{};
             bg.box = {.x = 0, .y = 0, .width = buffer->width, .height = buffer->height};
             bg.color = {.r = 0.0f, .g = 0.0f, .b = 0.0f, .a = 1.0f};
-            bg.clip = remaining.get();
+            bg.clip = remaining;
             bg.blend_mode = WLR_RENDER_BLEND_MODE_NONE;
             wlr_render_pass_add_rect(pass, &bg);
         }
@@ -1031,11 +940,10 @@ namespace frost::scene {
                     wlr_render_pass_add_rect(pass, &ropts);
                 }
             } else if (item.kind == RenderItem::Kind::Buffer && item.buffer && item.texture) {
-                wlr_texture* tex = item.texture;
                 const float alpha = item.buffer->opacity();
                 const auto& primaries = item.buffer->primaries();
                 wlr_render_texture_options topts{
-                    .texture = tex,
+                    .texture = item.texture,
                     .src_box = item.src_box,
                     .dst_box = item.dst_box,
                     .alpha = &alpha,
@@ -1094,32 +1002,153 @@ namespace frost::scene {
             }
         }
 
-        wlr_output_add_software_cursors_to_render_pass(m_output, pass, frame_damage.get());
+        wlr_output_add_software_cursors_to_render_pass(m_output, pass, frame_damage);
+    }
+
+    void SceneOutput::attach_sync_timelines(wlr_output_state* state, std::span<const RenderItem> items,
+                                            uint64_t next_in_point) noexcept {
+        m_in_point = next_in_point;
+        wlr_output_state_set_wait_timeline(state, m_in_timeline, m_in_point);
+        wlr_output_state_set_signal_timeline(state, m_out_timeline, ++m_out_point);
+        m_pending_out_point = m_out_point;
+        for (const auto& item : items) {
+            if (item.kind == RenderItem::Kind::Buffer && item.buffer && item.texture &&
+                item.visible_damage.not_empty()) {
+                if (wlr_surface* surf = item.buffer->surface()) {
+                    if (auto* sync_state = wlr_linux_drm_syncobj_v1_get_surface_state(surf)) {
+                        wlr_linux_drm_syncobj_v1_state_add_release_point(sync_state, m_in_timeline, m_in_point,
+                                                                         m_output->event_loop);
+                    }
+                }
+            }
+        }
+    }
+
+    bool SceneOutput::build_state(wlr_output_state* state) {
+        if (!m_output || !m_output->enabled || !m_output->renderer || !state) {
+            return false;
+        }
+        if (m_layout_output) {
+            m_x = m_layout_output->x;
+            m_y = m_layout_output->y;
+        }
+
+        int eff_w = 0;
+        int eff_h = 0;
+        wlr_output_effective_resolution(m_output, &eff_w, &eff_h);
+        if (eff_w <= 0 || eff_h <= 0) {
+            return false;
+        }
+
+        const int phys_w = m_output->width;
+        const int phys_h = m_output->height;
+        int eff_px_w = 0;
+        int eff_px_h = 0;
+        wlr_output_transformed_resolution(m_output, &eff_px_w, &eff_px_h);
+        const wlr_box out_box{.x = m_x, .y = m_y, .width = eff_w, .height = eff_h};
+
+        const bool gamma_applied_this_build = apply_gamma_control(state);
+        auto rollback_gamma = [&] noexcept {
+            if (gamma_applied_this_build) {
+                m_gamma_dirty = true;
+                m_pending_gamma_commit = false;
+            }
+        };
+
+        std::vector<RenderItem> items;
+        if (m_scene.root()) {
+            collect_items(m_scene.root(), out_box, m_output, eff_px_w, eff_px_h, items);
+        }
+
+        wlr_surface* scanout_candidate_surface = nullptr;
+        if (try_direct_scanout(state, items, phys_w, phys_h, scanout_candidate_surface)) {
+            return true;
+        }
+        note_scanout_candidate(scanout_candidate_surface);
+
+        if (m_prev_scanout) {
+            m_prev_scanout = false;
+            m_force_damage = true;
+            wlr_damage_ring_add_whole(&m_damage_ring);
+        }
+
+        if (!wlr_output_configure_primary_swapchain(m_output, state, &m_output->swapchain)) {
+            rollback_gamma();
+            damage_whole();
+            return false;
+        }
+
+        wlr_buffer* buffer = wlr_swapchain_acquire(m_output->swapchain);
+        if (!buffer) {
+            rollback_gamma();
+            damage_whole();
+            return false;
+        }
+
+        PixmanRegion commit_damage;
+        pixman_region32_copy(commit_damage.get(), &m_damage_ring.current);
+
+        PixmanRegion frame_damage;
+        wlr_damage_ring_rotate_buffer(&m_damage_ring, buffer, frame_damage.get());
+
+        if (m_force_damage) {
+            m_force_damage = false;
+            pixman_region32_union_rect(frame_damage.get(), frame_damage.get(), 0, 0,
+                                       static_cast<unsigned>(buffer->width), static_cast<unsigned>(buffer->height));
+            pixman_region32_union_rect(commit_damage.get(), commit_damage.get(), 0, 0,
+                                       static_cast<unsigned>(buffer->width), static_cast<unsigned>(buffer->height));
+        }
+
+        PixmanRegion buf_bounds(0, 0, buffer->width, buffer->height);
+        pixman_region32_intersect(frame_damage.get(), frame_damage.get(), buf_bounds.get());
+        pixman_region32_intersect(commit_damage.get(), commit_damage.get(), buf_bounds.get());
+
+        for (auto& item : items) {
+            if (item.kind == RenderItem::Kind::Buffer && item.buffer) {
+                item.texture = item.buffer->acquire_texture(m_output->renderer);
+                if (!item.texture) {
+                    item.has_opaque = false;
+                    item.fully_opaque = false;
+                }
+            }
+        }
+
+        PixmanRegion remaining = compute_visible_damage(items, frame_damage);
+
+        wlr_buffer_pass_options pass_opts{};
+        pass_opts.color_transform = m_sw_gamma_transform;
+        const bool use_explicit_sync = (m_in_timeline != nullptr && m_out_timeline != nullptr);
+        const uint64_t next_in_point = use_explicit_sync ? (m_in_point + 1) : 0;
+        if (use_explicit_sync) {
+            pass_opts.signal_timeline = m_in_timeline;
+            pass_opts.signal_point = next_in_point;
+        }
+
+        wlr_render_pass* pass = wlr_renderer_begin_buffer_pass(m_output->renderer, buffer, &pass_opts);
+        if (!pass && m_sw_gamma_transform) {
+            fail_gamma_control();
+            pass_opts.color_transform = nullptr;
+            pass = wlr_renderer_begin_buffer_pass(m_output->renderer, buffer, &pass_opts);
+        }
+        if (!pass) {
+            wlr_buffer_unlock(buffer);
+            rollback_gamma();
+            damage_whole();
+            return false;
+        }
+
+        record_render_pass(pass, items, remaining.get(), frame_damage.get(), buffer);
 
         const bool submitted = wlr_render_pass_submit(pass);
         if (submitted) {
             wlr_output_state_set_buffer(state, buffer);
             wlr_output_state_set_damage(state, commit_damage.get());
             if (use_explicit_sync) {
-                m_in_point = next_in_point;
-                wlr_output_state_set_wait_timeline(state, m_in_timeline, m_in_point);
-                wlr_output_state_set_signal_timeline(state, m_out_timeline, ++m_out_point);
-                m_pending_out_point = m_out_point;
-                for (const auto& item : items) {
-                    if (item.kind == RenderItem::Kind::Buffer && item.buffer && item.texture &&
-                        item.visible_damage.not_empty()) {
-                        if (wlr_surface* surf = item.buffer->surface()) {
-                            if (auto* sync_state = wlr_linux_drm_syncobj_v1_get_surface_state(surf)) {
-                                wlr_linux_drm_syncobj_v1_state_add_release_point(sync_state, m_in_timeline, m_in_point,
-                                                                                 m_output->event_loop);
-                            }
-                        }
-                    }
-                }
+                attach_sync_timelines(state, items, next_in_point);
             }
         } else {
             if (m_sw_gamma_transform) {
-                fail_sw_gamma();
+                fail_gamma_control();
             }
             rollback_gamma();
             damage_whole();

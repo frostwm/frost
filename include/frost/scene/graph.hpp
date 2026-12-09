@@ -22,6 +22,7 @@ namespace frost::scene {
     class Border;
     class Buffer;
     class SceneOutput;
+    struct RenderItem;
 
     struct RoundClip {
         wlr_box box{};
@@ -371,9 +372,17 @@ namespace frost::scene {
         void on_output_needs_frame();
         void on_output_destroy();
         void clear_sw_gamma_transform() noexcept;
+        void fail_gamma_control() noexcept;
+        [[nodiscard]] bool apply_gamma_control(wlr_output_state* state) noexcept;
         void destroy_timelines() noexcept;
         void note_scanout_candidate(wlr_surface* surface) noexcept;
         void update_scanout_feedback(wlr_surface* surface) noexcept;
+        [[nodiscard]] bool try_direct_scanout(wlr_output_state* state, std::span<const RenderItem> items, int phys_w,
+                                              int phys_h, wlr_surface*& candidate_surface) noexcept;
+        void record_render_pass(wlr_render_pass* pass, std::span<RenderItem> items, pixman_region32_t* remaining,
+                                pixman_region32_t* frame_damage, wlr_buffer* buffer) const noexcept;
+        void attach_sync_timelines(wlr_output_state* state, std::span<const RenderItem> items,
+                                   uint64_t next_in_point) noexcept;
 
         Scene& m_scene;
         wlr_output* m_output = nullptr;
