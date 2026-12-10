@@ -26,11 +26,11 @@
 ## Gallery
 
 <p align="center">
-  <img src="https://github.com/user-attachments/assets/e0532e2e-7c3f-4dfb-92db-6a4d30420212" alt="Frost with Waybar, mako notification, Neovim editing config.kdl, and Kitty terminals" width="900" />
+  <img src="https://github.com/user-attachments/assets/2cf2f77c-9c62-4c04-833c-5a6185231243" alt="Frost with Waybar, mako notification, Neovim editing config.kdl, and Kitty terminals" width="900" />
 </p>
 
 <p align="center">
-  <img src="https://github.com/user-attachments/assets/0c863ade-c5a6-4586-86bf-349a273b5903" alt="Frost with Waybar, cbonsai, and a floating xeyes XWayland window" width="900" />
+  <img src="https://github.com/user-attachments/assets/f37eaa53-0af3-4342-9b66-38e4a5923258" alt="Frost with Waybar, cbonsai, and a floating xeyes XWayland window" width="900" />
 </p>
 
 ## Acknowledgements
