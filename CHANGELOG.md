@@ -1,5 +1,60 @@
 # Changelog
 
+## [0.13.0](https://github.com/frostwm/frost/compare/v0.12.1...v0.13.0) (2026-12-11)
+
+
+### Features
+
+* add layers command to IPC ([c887ed4](https://github.com/frostwm/frost/commit/c887ed4d5efc50c6cdf6fc7bb6f5157d391bbfa6))
+* add native KDL v2 parser with error locations ([1d1ae2d](https://github.com/frostwm/frost/commit/1d1ae2d5d23766d1231bd68b43f28b0a67ea8560))
+* add off option for mouse and touchpad in config ([e01670a](https://github.com/frostwm/frost/commit/e01670a487deea98e55a47dbb86438ad86d1afd6))
+* add output variable-refresh-rate configuration ([0390622](https://github.com/frostwm/frost/commit/03906229eccb4c83f45eec9027f54c9b882ad832))
+* add per-workspace layout configuration ([0c4dd13](https://github.com/frostwm/frost/commit/0c4dd131d4b6eba7f72fbff00b9fdb942ad4d0b0))
+* add pick-window command to IPC ([71159d5](https://github.com/frostwm/frost/commit/71159d5284c26e7f19edef533a084b5fa689f6e5))
+* add touchpad disable-while-typing and disable-while-trackpointing configuration ([ce43ddd](https://github.com/frostwm/frost/commit/ce43dddb8135c5bfdf6438fc23ab744a10e3ecfe))
+* add windows command to IPC ([31cab32](https://github.com/frostwm/frost/commit/31cab321f163508c503a8352d53971570d611439))
+* add workspaces command to IPC ([9dfe3bc](https://github.com/frostwm/frost/commit/9dfe3bcbded7249a7fd5a20160a01833cbef21f9))
+* expose VRR status in IPC outputs command ([a58ad6e](https://github.com/frostwm/frost/commit/a58ad6ee282c641583c27ebb443a0c16fc551e93))
+* show on-screen notification on config errors ([ed2dd61](https://github.com/frostwm/frost/commit/ed2dd61c492276c6dfddcbb69f2d7e9aad882845))
+
+
+### Refactoring
+
+* add scene buffer cloning for closing windows ([dd814f3](https://github.com/frostwm/frost/commit/dd814f3a3b64bbbe118fb1e38c928128f63b5273))
+* centralize overlay lifecycle handling in compositor ([eb202ee](https://github.com/frostwm/frost/commit/eb202ee28f079022662584b6db1efd2da270fd85))
+* consolidate frostctl commands and reuse IPC protocol helpers ([61595ff](https://github.com/frostwm/frost/commit/61595ff7675f8dbb37a6cf00bb5645fc4cacf966))
+* decouple WindowAnimation from Window internals ([5b1610e](https://github.com/frostwm/frost/commit/5b1610ecfc9ccc36d6331da5493cdeb15a2b02e1))
+* deduplicate textured quad drawing ([aee3d3d](https://github.com/frostwm/frost/commit/aee3d3dc00a489be2505f539c2758a3e8656104e))
+* extract AnimatedOverlay base for ExitDialog and ConfigNotification ([6c2d290](https://github.com/frostwm/frost/commit/6c2d2905ffd1016dffb282504aa18cca276d7a8e))
+* extract pointer constraints from Seat and Cursor ([60903f3](https://github.com/frostwm/frost/commit/60903f39ad3c598b7642f04446f2d6598ae44bee))
+* isolate XDG and XWayland protocol specifics in Window subclasses ([74d13d2](https://github.com/frostwm/frost/commit/74d13d23a259c414d51d981fd0f3bebec876efd3))
+* manage EGL context and pixman regions with RAII ([777af00](https://github.com/frostwm/frost/commit/777af0088facfce9279413f65afbbc01f8a7877e))
+* model Output state with enum and centralize DPMS changes ([eabb735](https://github.com/frostwm/frost/commit/eabb7358acd656b18ac729b2e44e3a81b9f4b743))
+* move exclusive layer map-focus policy to compositor ([78b4a20](https://github.com/frostwm/frost/commit/78b4a20cbb4801a76b75bfa9a282bc19223d7465))
+* move lock surface ownership from Output to Lock ([0146de7](https://github.com/frostwm/frost/commit/0146de7f3b6588aee60e53df163bee4a92e9e4be))
+* replace scene Node data with typed Window and input gating ([3ef95db](https://github.com/frostwm/frost/commit/3ef95db126e9ebe0436bd652cdc563f3534c1228))
+* replace scene SignalHook with rebindable WlListener ([317dd2c](https://github.com/frostwm/frost/commit/317dd2cf880846a29049d0a7dda963cda38da10c))
+* replace WorkspaceAnimation flags with variant state machine ([04f0241](https://github.com/frostwm/frost/commit/04f0241f96b69f689d8f5b7a15ae7d9eb2e31d5f))
+* separate IPC command handling from transport ([67af2b0](https://github.com/frostwm/frost/commit/67af2b062b2885986808d39e84fb40b2f291ced1))
+* split Popup into XDG and XWayland subclasses ([e109a7d](https://github.com/frostwm/frost/commit/e109a7d88470fa07d9318769b9562e822208bc4f))
+* split scene Border from Rect and virtualize Node operations ([1b2ea22](https://github.com/frostwm/frost/commit/1b2ea2260781165c8fd968b66f8ebaaafa9dac6b))
+* split SceneOutput build_state into rendering stages ([dfe360d](https://github.com/frostwm/frost/commit/dfe360d85eb7df38833dff72b910289b35bf5971))
+* unify modal interaction teardown and input routing ([9bc2bc9](https://github.com/frostwm/frost/commit/9bc2bc9500b022613f630e103e7c1579434ba9a3))
+* validate style and skip caching failed renders in ScaleCache ([8220aa5](https://github.com/frostwm/frost/commit/8220aa5d9ad9e48ee39331a198376af0125eb979))
+
+
+### Documentation
+
+* update gallery image links in README ([61be5f0](https://github.com/frostwm/frost/commit/61be5f054976f2a471c7b5bce09d9008d4aa4929))
+
+
+### Tests
+
+* add IPC protocol and server transport unit tests ([298360e](https://github.com/frostwm/frost/commit/298360eae179ede4b0abc60e153acdd356feba2e))
+* add overlay fit_extent unit tests ([28c8a83](https://github.com/frostwm/frost/commit/28c8a83e03cb108da37af301341321abe96621da))
+* add ScaleCache, PixmanRegion, and WlListener unit tests ([7a4e028](https://github.com/frostwm/frost/commit/7a4e0289995f3ad8fe63be0e402167df113c390d))
+* add unit tests for WindowAnimation and scene buffer cloning ([a895ebe](https://github.com/frostwm/frost/commit/a895ebe6abc144b05e975503a0a0b26ea032eb3d))
+
 ## [0.12.1](https://github.com/frostwm/frost/compare/v0.12.0...v0.12.1) (2026-12-07)
 
 
