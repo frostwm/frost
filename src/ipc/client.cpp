@@ -252,6 +252,9 @@ namespace {
             const auto& logical = *logical_it;
             std::println("  Scale: {:g}", get_number(logical, "scale").value_or(1.0));
             std::println("  Transform: {}", get_string(logical, "transform", "normal"));
+            if (const auto vrr_it = out.find("vrr_enabled"); vrr_it != out.end() && vrr_it->is_boolean()) {
+                std::println("  Variable refresh rate: {}", vrr_it->get<bool>() ? "enabled" : "disabled");
+            }
         }
 
         if (has_modes) {

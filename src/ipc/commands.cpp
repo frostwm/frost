@@ -78,6 +78,7 @@ namespace frost::ipc {
                 {"physical_size", std::move(physical_size)},
                 {"enabled", enabled},
                 {"focused", output == compositor.focused_output()},
+                {"vrr_enabled", enabled && raw->adaptive_sync_status == WLR_OUTPUT_ADAPTIVE_SYNC_ENABLED},
                 {"logical", std::move(logical)},
                 {"modes", std::move(modes)},
                 {"current_mode", current_mode ? json(*current_mode) : json(nullptr)},
