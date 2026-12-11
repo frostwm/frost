@@ -484,6 +484,7 @@ namespace frost::output {
             override_cfg.enabled = head->state.enabled;
             override_cfg.scale = head->state.scale;
             override_cfg.transform = head->state.transform;
+            override_cfg.variable_refresh_rate = head->state.adaptive_sync_enabled;
             if (head->state.enabled) {
                 override_cfg.position = OutputPosition{.x = head->state.x, .y = head->state.y};
                 if (head->state.mode) {

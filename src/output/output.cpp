@@ -237,6 +237,9 @@ namespace frost {
         const bool want_enabled = (m_state == State::Enabled);
         const float target_scale = cfg ? cfg->scale : 1.0f;
         const wl_output_transform target_transform = cfg ? cfg->transform : WL_OUTPUT_TRANSFORM_NORMAL;
+        const bool target_vrr = cfg && cfg->variable_refresh_rate;
+        const bool current_vrr = m_wlr_output->adaptive_sync_status == WLR_OUTPUT_ADAPTIVE_SYNC_ENABLED;
+        const bool vrr_changed = current_vrr != target_vrr;
 
         wlr_output_mode* target_mode = nullptr;
         bool use_custom_mode = false;
@@ -271,6 +274,7 @@ namespace frost {
             }
         }
 
+        bool non_vrr_changed = true;
         if (!initial) {
             const bool enable_changed = (m_wlr_output->enabled != want_enabled);
             if (!want_enabled) {
@@ -289,7 +293,8 @@ namespace frost {
                     use_custom_mode
                         ? (m_wlr_output->width != custom_w || m_wlr_output->height != custom_h || refresh_changed)
                         : (target_mode != nullptr && m_wlr_output->current_mode != target_mode);
-                if (!enable_changed && !scale_changed && !transform_changed && !mode_changed) {
+                non_vrr_changed = enable_changed || scale_changed || transform_changed || mode_changed;
+                if (!non_vrr_changed && !vrr_changed) {
                     sync_workspace_protocol();
                     return true;
                 }
@@ -307,6 +312,19 @@ namespace frost {
             }
             wlr_output_state_set_scale(&state, target_scale);
             wlr_output_state_set_transform(&state, target_transform);
+            if (vrr_changed) {
+                wlr_output_state_set_adaptive_sync_enabled(&state, target_vrr);
+                if (target_vrr && !wlr_output_test_state(m_wlr_output, &state)) {
+                    log_error("failed to enable variable refresh rate on output '{}'", m_wlr_output->name);
+                    state.committed &= ~static_cast<uint32_t>(WLR_OUTPUT_STATE_ADAPTIVE_SYNC_ENABLED);
+                    state.adaptive_sync_enabled = false;
+                    if (!non_vrr_changed) {
+                        wlr_output_state_finish(&state);
+                        sync_workspace_protocol();
+                        return true;
+                    }
+                }
+            }
         }
 
         const bool committed = wlr_output_commit_state(m_wlr_output, &state);

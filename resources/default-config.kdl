@@ -46,6 +46,7 @@ input {
     scale 1.0
     transform "normal"
     position 0 0
+    // variable-refresh-rate
 }
 
 gestures {

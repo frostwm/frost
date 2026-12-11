@@ -69,6 +69,7 @@ namespace frost {
         float scale = 1.0f;
         wl_output_transform transform = WL_OUTPUT_TRANSFORM_NORMAL;
         std::optional<OutputPosition> position;
+        bool variable_refresh_rate = false;
 
         bool operator==(const OutputConfig&) const = default;
     };

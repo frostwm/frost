@@ -591,6 +591,8 @@ namespace frost::config {
                         parse_enum(child, output_transform_table, cfg.transform, "output transform");
                     } else if (iequals(name, "position")) {
                         parse_output_position(child, cfg.position);
+                    } else if (iequals(name, "variable-refresh-rate")) {
+                        parse_bool(child, cfg.variable_refresh_rate);
                     } else {
                         error(child.loc, "unknown setting '{}' in output '{}'", name, cfg.name);
                     }

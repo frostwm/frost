@@ -484,6 +484,7 @@ kept/-"no-space-arg" /- "skipped-arg" \ // continuation comment
                     scale 1.5
                     transform "90"
                     position 1920 -100
+                    variable-refresh-rate
                 }
                 output "Acme UltraWide SN123" {
                     off
@@ -511,6 +512,7 @@ kept/-"no-space-arg" /- "skipped-arg" \ // continuation comment
             EXPECT_FLOAT_EQ(dp1_cfg->scale, 1.5f);
             EXPECT_EQ(dp1_cfg->transform, WL_OUTPUT_TRANSFORM_90);
             EXPECT_EQ(dp1_cfg->position, (std::optional<OutputPosition>{OutputPosition{.x = 1920, .y = -100}}));
+            EXPECT_TRUE(dp1_cfg->variable_refresh_rate);
 
             char unknown_name[] = "DP-9";
             char make[] = "Acme";
@@ -532,6 +534,7 @@ kept/-"no-space-arg" /- "skipped-arg" \ // continuation comment
             ASSERT_NE(hdmi_cfg, nullptr);
             EXPECT_EQ(hdmi_cfg->mode, (std::optional<OutputMode>{
                                           OutputMode{.width = 3840, .height = 2160, .refresh_mhz = std::nullopt}}));
+            EXPECT_FALSE(hdmi_cfg->variable_refresh_rate);
 
             char bad_name[] = "BAD-MODE";
             const wlr_output bad = make_test_output(bad_name);
