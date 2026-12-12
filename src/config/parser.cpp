@@ -470,18 +470,19 @@ namespace frost::config {
                 }
             }
 
-            void parse_input(KeyboardConfig& keyboard, MouseConfig& mouse, TouchpadConfig& touchpad,
-                             bool& middle_click_paste, const kdl::Node& input_node) const {
+            void parse_input(ConfigData& data, const kdl::Node& input_node) const {
                 for (const auto& child : input_node.children) {
                     const std::string_view name = child.name;
                     if (iequals(name, "keyboard")) {
-                        parse_keyboard(keyboard, child);
+                        parse_keyboard(data.keyboard, child);
                     } else if (iequals(name, "mouse")) {
-                        parse_mouse(mouse, child);
+                        parse_mouse(data.mouse, child);
                     } else if (iequals(name, "touchpad")) {
-                        parse_touchpad(touchpad, child);
+                        parse_touchpad(data.touchpad, child);
+                    } else if (iequals(name, "focus-follows-mouse")) {
+                        parse_bool(child, data.focus_follows_mouse);
                     } else if (iequals(name, "middle-click-paste")) {
-                        parse_bool(child, middle_click_paste);
+                        parse_bool(child, data.middle_click_paste);
                     } else {
                         error(child.loc, "unknown input setting '{}'", name);
                     }
@@ -832,8 +833,7 @@ namespace frost::config {
             if (iequals(name, "autostart")) {
                 parser.parse_autostart(result.data.autostart, node);
             } else if (iequals(name, "input")) {
-                parser.parse_input(result.data.keyboard, result.data.mouse, result.data.touchpad,
-                                   result.data.middle_click_paste, node);
+                parser.parse_input(result.data, node);
             } else if (iequals(name, "output")) {
                 parser.parse_output(result.data.outputs, node);
             } else if (iequals(name, "gestures")) {

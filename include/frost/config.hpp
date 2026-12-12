@@ -192,6 +192,7 @@ namespace frost {
     };
 
     struct ConfigData {
+        bool focus_follows_mouse = false;
         bool middle_click_paste = true;
         KeyboardConfig keyboard;
         MouseConfig mouse;
@@ -217,6 +218,7 @@ namespace frost {
         Config(const Config&) = delete;
         Config& operator=(const Config&) = delete;
 
+        [[nodiscard]] bool focus_follows_mouse() const noexcept { return m_data.focus_follows_mouse; }
         [[nodiscard]] bool middle_click_paste() const noexcept { return m_data.middle_click_paste; }
         [[nodiscard]] const KeyboardConfig& keyboard() const noexcept { return m_data.keyboard; }
         [[nodiscard]] const MouseConfig& mouse() const noexcept { return m_data.mouse; }

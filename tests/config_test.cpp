@@ -302,6 +302,7 @@ kept/-"no-space-arg" /- "skipped-arg" \ // continuation comment
             const auto path = write_config("");
             const Config cfg(nullptr, path);
 
+            EXPECT_FALSE(cfg.focus_follows_mouse());
             EXPECT_TRUE(cfg.middle_click_paste());
             EXPECT_EQ(cfg.keyboard().repeat_rate, 25);
             EXPECT_EQ(cfg.keyboard().repeat_delay, 600);
@@ -344,6 +345,7 @@ kept/-"no-space-arg" /- "skipped-arg" \ // continuation comment
         TEST_F(ConfigTest, ParsesInputLayoutDecorationAnimationsCursorGestures) {
             const auto path = write_config(R"(
                 input {
+                    focus-follows-mouse
                     middle-click-paste #false
                     keyboard {
                         repeat-rate 40
@@ -406,6 +408,7 @@ kept/-"no-space-arg" /- "skipped-arg" \ // continuation comment
 
             const Config cfg(nullptr, path);
 
+            EXPECT_TRUE(cfg.focus_follows_mouse());
             EXPECT_FALSE(cfg.middle_click_paste());
 
             EXPECT_EQ(cfg.keyboard().repeat_rate, 40);

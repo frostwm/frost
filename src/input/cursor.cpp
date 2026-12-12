@@ -323,16 +323,18 @@ namespace frost::input {
         double dx = motion.dx;
         double dy = motion.dy;
         if (m_input.constraints().apply(dx, dy)) {
-            wlr_output* prev_out =
-                wlr_output_layout_output_at(m_input.compositor().output_layout(), m_wlr_cursor->x, m_wlr_cursor->y);
+            const double prev_x = m_wlr_cursor->x;
+            const double prev_y = m_wlr_cursor->y;
+            wlr_output* prev_out = wlr_output_layout_output_at(m_input.compositor().output_layout(), prev_x, prev_y);
             wlr_cursor_move(m_wlr_cursor, device, dx, dy);
+            const bool moved = m_wlr_cursor->x != prev_x || m_wlr_cursor->y != prev_y;
             wlr_output* next_out =
                 wlr_output_layout_output_at(m_input.compositor().output_layout(), m_wlr_cursor->x, m_wlr_cursor->y);
             if (next_out != prev_out && !m_grab && !m_button_grab && !m_input.compositor().focused_window() &&
                 !m_input.compositor().is_locked()) {
                 m_input.compositor().set_focused_output(nullptr);
             }
-            process_motion(time_msec);
+            process_motion(time_msec, moved);
         }
     }
 
@@ -595,7 +597,7 @@ namespace frost::input {
                                                event->cancelled);
     }
 
-    void Cursor::process_motion(uint32_t time_msec) {
+    void Cursor::process_motion(uint32_t time_msec, bool from_motion) {
         m_input.seat().update_drag_icons_position();
 
         if (m_grab) {
@@ -630,11 +632,24 @@ namespace frost::input {
         double sy = 0.0;
         wlr_surface* surface = m_input.compositor().scene().surface_at(m_wlr_cursor->x, m_wlr_cursor->y, &sx, &sy);
         if (surface) {
-            if (!m_input.compositor().is_session_locked()) {
-                if (const auto* excl = m_input.compositor().exclusive_layer();
-                    excl && !matching_exclusive_layer(surface, excl)) {
+            Compositor& comp = m_input.compositor();
+            if (!comp.is_session_locked()) {
+                if (const auto* excl = comp.exclusive_layer(); excl && !matching_exclusive_layer(surface, excl)) {
                     m_input.seat().clear_pointer_focus();
                     return;
+                }
+            }
+            if (from_motion && comp.config().focus_follows_mouse() && !comp.is_locked() &&
+                !m_input.seat().is_drag_active()) {
+                if (Window* win = Window::try_from(surface)) {
+                    const Workspace* ws = win->workspace();
+                    if (ws && ws->output().is_enabled() && !ws->output().animation().is_active()) {
+                        if (Window* target = ws->resolve_modal(win);
+                            target != comp.focused_window() || !target->is_activated()) {
+                            comp.focus_window(win);
+                            return;
+                        }
+                    }
                 }
             }
             m_input.seat().notify_enter(surface, sx, sy);

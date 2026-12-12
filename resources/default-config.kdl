@@ -9,6 +9,8 @@ environment {
 }
 
 input {
+    focus-follows-mouse
+
     keyboard {
         // layout "us"
         // variant ""
