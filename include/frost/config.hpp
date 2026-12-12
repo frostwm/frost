@@ -194,6 +194,7 @@ namespace frost {
     struct ConfigData {
         bool focus_follows_mouse = false;
         bool middle_click_paste = true;
+        bool warp_mouse_to_focus = false;
         KeyboardConfig keyboard;
         MouseConfig mouse;
         TouchpadConfig touchpad;
@@ -220,6 +221,7 @@ namespace frost {
 
         [[nodiscard]] bool focus_follows_mouse() const noexcept { return m_data.focus_follows_mouse; }
         [[nodiscard]] bool middle_click_paste() const noexcept { return m_data.middle_click_paste; }
+        [[nodiscard]] bool warp_mouse_to_focus() const noexcept { return m_data.warp_mouse_to_focus; }
         [[nodiscard]] const KeyboardConfig& keyboard() const noexcept { return m_data.keyboard; }
         [[nodiscard]] const MouseConfig& mouse() const noexcept { return m_data.mouse; }
         [[nodiscard]] const TouchpadConfig& touchpad() const noexcept { return m_data.touchpad; }

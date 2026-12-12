@@ -10,6 +10,7 @@ environment {
 
 input {
     focus-follows-mouse
+    // warp-mouse-to-focus
 
     keyboard {
         // layout "us"

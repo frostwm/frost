@@ -304,6 +304,7 @@ kept/-"no-space-arg" /- "skipped-arg" \ // continuation comment
 
             EXPECT_FALSE(cfg.focus_follows_mouse());
             EXPECT_TRUE(cfg.middle_click_paste());
+            EXPECT_FALSE(cfg.warp_mouse_to_focus());
             EXPECT_EQ(cfg.keyboard().repeat_rate, 25);
             EXPECT_EQ(cfg.keyboard().repeat_delay, 600);
             EXPECT_FALSE(cfg.keyboard().numlock);
@@ -347,6 +348,7 @@ kept/-"no-space-arg" /- "skipped-arg" \ // continuation comment
                 input {
                     focus-follows-mouse
                     middle-click-paste #false
+                    warp-mouse-to-focus
                     keyboard {
                         repeat-rate 40
                         repeat-delay 250
@@ -410,6 +412,7 @@ kept/-"no-space-arg" /- "skipped-arg" \ // continuation comment
 
             EXPECT_TRUE(cfg.focus_follows_mouse());
             EXPECT_FALSE(cfg.middle_click_paste());
+            EXPECT_TRUE(cfg.warp_mouse_to_focus());
 
             EXPECT_EQ(cfg.keyboard().repeat_rate, 40);
             EXPECT_EQ(cfg.keyboard().repeat_delay, 250);

@@ -483,6 +483,8 @@ namespace frost::config {
                         parse_bool(child, data.focus_follows_mouse);
                     } else if (iequals(name, "middle-click-paste")) {
                         parse_bool(child, data.middle_click_paste);
+                    } else if (iequals(name, "warp-mouse-to-focus")) {
+                        parse_bool(child, data.warp_mouse_to_focus);
                     } else {
                         error(child.loc, "unknown input setting '{}'", name);
                     }

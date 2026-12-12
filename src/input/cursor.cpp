@@ -485,7 +485,7 @@ namespace frost::input {
                     m_input.compositor().focus_surface(layer->surface());
                 }
             } else if (window != nullptr) {
-                m_input.compositor().focus_window(window);
+                m_input.compositor().focus_window(window, false);
 
                 wlr_keyboard* keyboard = m_input.seat().keyboard();
                 const uint32_t mods = keyboard ? (wlr_keyboard_get_modifiers(keyboard) & key_modifier_mask) : 0;
@@ -509,10 +509,10 @@ namespace frost::input {
                     popup->set_activated(true);
                     m_input.compositor().focus_surface(surface);
                 } else {
-                    m_input.compositor().focus_window(m_input.compositor().focused_window());
+                    m_input.compositor().focus_window(m_input.compositor().focused_window(), false);
                 }
             } else {
-                m_input.compositor().focus_window(nullptr);
+                m_input.compositor().focus_window(nullptr, false);
             }
         }
         m_input.seat().notify_button(event->time_msec, event->button, event->state);
@@ -646,7 +646,7 @@ namespace frost::input {
                     if (ws && ws->output().is_enabled() && !ws->output().animation().is_active()) {
                         if (Window* target = ws->resolve_modal(win);
                             target != comp.focused_window() || !target->is_activated()) {
-                            comp.focus_window(win);
+                            comp.focus_window(win, false);
                             return;
                         }
                     }

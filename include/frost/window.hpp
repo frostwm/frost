@@ -82,6 +82,7 @@ namespace frost {
         }
         [[nodiscard]] wlr_box geometry_box() const noexcept;
         [[nodiscard]] wlr_box visible_box() const noexcept;
+        [[nodiscard]] wlr_box target_box() const noexcept;
         [[nodiscard]] bool is_animating() const noexcept { return m_animation.is_active(); }
         [[nodiscard]] bool is_activated() const noexcept { return m_activated; }
         [[nodiscard]] bool is_urgent() const noexcept { return m_urgent; }

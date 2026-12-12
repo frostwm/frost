@@ -263,7 +263,7 @@ namespace frost::window {
 
     void XWayland::on_request_activate() {
         if (is_mapped()) {
-            m_compositor.focus_window(this);
+            m_compositor.focus_window(this, false);
         }
     }
 

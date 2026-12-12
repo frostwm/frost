@@ -159,7 +159,7 @@ namespace frost {
 
         // Window management & interactions
         KeybindResult handle_keybinding(uint32_t modifiers, xkb_keysym_t sym, bool is_repeat = false);
-        void focus_window(Window* window);
+        void focus_window(Window* window, bool allow_warp = true);
         void focus_window_in_direction(Direction direction);
         void swap_window_in_direction(Direction direction);
         void focus_workspace(uint32_t id) { focus_workspace(focused_output(), id); }
@@ -208,6 +208,8 @@ namespace frost {
 
     private:
         void restack_windows();
+        bool warp_cursor_to(const wlr_box& box) noexcept;
+        void warp_to_empty_output(const Workspace* ws) noexcept;
 
         void on_new_window(wlr_xdg_toplevel* toplevel);
         void on_new_layer(wlr_layer_surface_v1* layer_surface);

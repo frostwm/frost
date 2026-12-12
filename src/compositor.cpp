@@ -638,7 +638,7 @@ namespace frost {
         }
 
         if (output->is_enabled()) {
-            focus_window(new_ws.focused_window());
+            focus_window(new_ws.focused_window(), false);
         } else {
             restack_windows();
         }
@@ -680,7 +680,7 @@ namespace frost {
 
         if (Workspace* target = out->animation().end_swipe(*out)) {
             set_focused_output(out);
-            focus_window(target->focused_window());
+            focus_window(target->focused_window(), false);
         } else if (!out->animation().is_active()) {
             refocus();
         }
@@ -905,6 +905,7 @@ namespace frost {
         if (is_locked() || !old_ws || id == 0 || old_ws->id() == id) {
             return;
         }
+        const bool was_focused = (window == focused_window());
 
         cancel_workspace_swipe();
         dismiss_popups(window->scene_tree());
@@ -921,6 +922,9 @@ namespace frost {
         new_ws.arrange();
         new_ws.restack();
         refocus();
+        if (was_focused) {
+            warp_to_empty_output(old_ws);
+        }
     }
 
     void Compositor::restack_windows() {
@@ -933,17 +937,37 @@ namespace frost {
         }
     }
 
-    void Compositor::focus_window(Window* window) {
+    bool Compositor::warp_cursor_to(const wlr_box& box) noexcept {
+        if (!m_config->warp_mouse_to_focus() || !m_input || box.width <= 0 || box.height <= 0 || is_locked() ||
+            has_pointer_modal() || m_input->cursor().grabbed_window() || m_input->seat().is_drag_active() ||
+            m_input->constraints().is_locked()) {
+            return false;
+        }
+        m_input->cursor().warp(box.x + (box.width / 2.0), box.y + (box.height / 2.0));
+        return true;
+    }
+
+    void Compositor::warp_to_empty_output(const Workspace* ws) noexcept {
+        if (ws && !ws->focused_window() && focused_output() == &ws->output() && m_input &&
+            !m_input->seat().focused_surface() && warp_cursor_to(ws->output().layout_box())) {
+            update_cursor_focus();
+        }
+    }
+
+    void Compositor::focus_window(Window* window, bool allow_warp) {
         if (is_locked()) {
             return;
         }
 
+        const Window* prev_focused = focused_window();
+        bool focus_changed = false;
         if (window) {
             Workspace* ws = window->workspace();
             if (!ws || !ws->output().is_enabled()) {
                 return;
             }
             window = ws->resolve_modal(window);
+            focus_changed = (window != prev_focused) || !window->is_activated();
             set_focused_output(&ws->output());
             ws->promote(window);
 
@@ -963,6 +987,9 @@ namespace frost {
 
         window->set_activated(true);
         focus_surface(window->surface());
+        if (allow_warp && focus_changed) {
+            warp_cursor_to(window->target_box());
+        }
         m_input->cursor().update_focus();
     }
 
@@ -979,8 +1006,13 @@ namespace frost {
         if (Window* w = cur->active_workspace().window_in_direction(direction)) {
             focus_window(w);
         } else if (Output* adj = cur->adjacent_output(direction)) {
-            set_focused_output(adj);
-            focus_window(adj->active_workspace().focused_window());
+            if (Window* target = adj->active_workspace().focused_window()) {
+                focus_window(target);
+            } else {
+                set_focused_output(adj);
+                warp_cursor_to(adj->layout_box());
+                focus_window(nullptr);
+            }
         }
     }
 
@@ -1000,6 +1032,7 @@ namespace frost {
         }
 
         if (focused->is_tiled() && cur->active_workspace().swap_window_in_direction(direction)) {
+            warp_cursor_to(focused->target_box());
             update_cursor_focus();
             return;
         }
@@ -1017,7 +1050,8 @@ namespace frost {
             }
 
             focused->set_output(adj);
-            focus_window(focused);
+            warp_cursor_to(focused->target_box());
+            focus_window(focused, false);
         }
     }
 
@@ -1040,6 +1074,7 @@ namespace frost {
     }
 
     void Compositor::unmap_window(Window* window) {
+        const bool was_focused = (window == focused_window());
         if (m_output_manager) {
             m_output_manager->forget_window(window);
         }
@@ -1051,6 +1086,9 @@ namespace frost {
         }
         m_input->cursor().cancel_grab(window);
         refocus();
+        if (was_focused) {
+            warp_to_empty_output(ws);
+        }
     }
 
     Layer* Compositor::exclusive_layer() const noexcept {
@@ -1257,7 +1295,7 @@ namespace frost {
         }
 
         if (event->token && event->token->data) {
-            focus_window(window);
+            focus_window(window, false);
         } else {
             window->set_urgent(true);
         }
