@@ -1,5 +1,14 @@
 # Changelog
 
+## [0.14.0](https://github.com/frostwm/frost/compare/v0.13.0...v0.14.0) (2026-12-12)
+
+
+### Features
+
+* add input focus-follows-mouse configuration ([ad66771](https://github.com/frostwm/frost/commit/ad66771db6f3fc8c392701198161d24d068f0193))
+* add input warp-mouse-to-focus configuration ([1bcbd40](https://github.com/frostwm/frost/commit/1bcbd40e8183421973ad566b13b2061d2a797b91))
+* apply decoration rounding to UI overlays ([8c11aa1](https://github.com/frostwm/frost/commit/8c11aa174050928b1a38f9f1d919ea3d3e8b44b5))
+
 ## [0.13.0](https://github.com/frostwm/frost/compare/v0.12.1...v0.13.0) (2026-12-11)
 
 
