@@ -3,6 +3,7 @@
 #include "frost/wlroots.hpp"
 
 #include <array>
+#include <cmath>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -16,6 +17,8 @@ namespace frost::ui {
         int padding = 16;
         int padding_x = 0;
         int border_width = 8;
+        int corner_radius = 0;
+        float corner_power = 2.0f;
         std::array<double, 3> bg_color{0.1, 0.1, 0.1};
         std::array<double, 3> fg_color{1.0, 1.0, 1.0};
         std::array<double, 3> border_color{1.0, 0.3, 0.3};
@@ -72,6 +75,8 @@ namespace frost::ui {
             int padding = 0;
             int padding_x = 0;
             int border_width = 0;
+            int corner_radius = 0;
+            float corner_power = 2.0f;
             std::array<double, 3> bg_color{};
             std::array<double, 3> fg_color{};
             std::array<double, 3> border_color{};
@@ -81,6 +86,7 @@ namespace frost::ui {
                 const std::string_view font_sv = style.font ? std::string_view(style.font) : std::string_view{};
                 return markup == style.markup && font == font_sv && padding == style.padding &&
                        padding_x == style.padding_x && border_width == style.border_width &&
+                       corner_radius == style.corner_radius && std::abs(corner_power - style.corner_power) < 1e-3f &&
                        bg_color == style.bg_color && fg_color == style.fg_color && border_color == style.border_color &&
                        center_align == style.center_align;
             }
@@ -92,6 +98,8 @@ namespace frost::ui {
                     .padding = style.padding,
                     .padding_x = style.padding_x,
                     .border_width = style.border_width,
+                    .corner_radius = style.corner_radius,
+                    .corner_power = style.corner_power,
                     .bg_color = style.bg_color,
                     .fg_color = style.fg_color,
                     .border_color = style.border_color,

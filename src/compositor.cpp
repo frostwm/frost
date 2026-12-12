@@ -341,6 +341,9 @@ namespace frost {
             }
             m_input->apply_config();
             m_output_manager->apply_configs();
+            if (sync_overlays()) {
+                refocus();
+            }
             if (m_config->has_errors()) {
                 show_config_error();
             }

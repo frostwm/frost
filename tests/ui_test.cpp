@@ -9,6 +9,7 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <cstring>
 #include <limits>
 #include <optional>
 #include <string>
@@ -162,6 +163,64 @@ namespace frost::ui {
             ASSERT_TRUE(static_cast<bool>(wider));
             EXPECT_EQ(wider.logical_height(), symmetric.logical_height());
             EXPECT_EQ(wider.logical_width(), symmetric.logical_width() + 28);
+        }
+
+        TEST(UiRenderTest, RoundsCornersAndInvalidatesScaleCache) {
+            auto pixel_alpha = [](const Buffer& buf, int x, int y) -> uint8_t {
+                void* data = nullptr;
+                uint32_t format = 0;
+                size_t stride = 0;
+                EXPECT_TRUE(wlr_buffer_begin_data_ptr_access(buf.raw(), WLR_BUFFER_DATA_PTR_ACCESS_READ, &data, &format,
+                                                             &stride));
+                if (!data) {
+                    return 0;
+                }
+                const auto* ptr = static_cast<const uint8_t*>(data) + (static_cast<size_t>(y) * stride) +
+                                  (static_cast<size_t>(x) * sizeof(uint32_t));
+                uint32_t pixel = 0;
+                std::memcpy(&pixel, ptr, sizeof(pixel));
+                wlr_buffer_end_data_ptr_access(buf.raw());
+                return static_cast<uint8_t>(pixel >> 24U);
+            };
+
+            const TextBoxStyle sharp{.markup = "Rounding", .padding = 16, .border_width = 4, .corner_radius = 0};
+            const TextBoxStyle circle{
+                .markup = "Rounding",
+                .padding = 16,
+                .border_width = 4,
+                .corner_radius = 12,
+                .corner_power = 2.0f,
+            };
+            const TextBoxStyle squircle{
+                .markup = "Rounding",
+                .padding = 16,
+                .border_width = 4,
+                .corner_radius = 12,
+                .corner_power = 4.0f,
+            };
+
+            const Buffer sanitized = render_text_box(
+                {.markup = "Rounding", .corner_radius = -4, .corner_power = std::numeric_limits<float>::quiet_NaN()},
+                1.0f);
+            EXPECT_TRUE(static_cast<bool>(sanitized));
+
+            ScaleCache cache;
+            const Buffer* b1 = cache.get(1.0f, sharp);
+            ASSERT_NE(b1, nullptr);
+            EXPECT_EQ(pixel_alpha(*b1, 0, 0), 0xFFU);
+
+            const Buffer* b2 = cache.get(1.0f, circle);
+            ASSERT_NE(b2, nullptr);
+            EXPECT_EQ(cache.get(1.0f, circle), b2);
+            EXPECT_EQ(pixel_alpha(*b2, 0, 0), 0x00U);
+            EXPECT_EQ(pixel_alpha(*b2, 3, 3), 0x00U);
+            EXPECT_EQ(pixel_alpha(*b2, b2->raw()->width / 2, b2->raw()->height / 2), 0xFFU);
+
+            const Buffer* b3 = cache.get(1.0f, squircle);
+            ASSERT_NE(b3, nullptr);
+            EXPECT_EQ(pixel_alpha(*b3, 0, 0), 0x00U);
+            EXPECT_EQ(pixel_alpha(*b3, 3, 3), 0xFFU);
+            EXPECT_EQ(pixel_alpha(*b3, b3->raw()->width / 2, b3->raw()->height / 2), 0xFFU);
         }
 
         TEST(UiNotificationTest, FormatsEscapesAndTruncatesConfigErrorMarkup) {

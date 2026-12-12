@@ -133,10 +133,13 @@ namespace frost::ui {
             return false;
         }
 
-        const auto style = current_style();
+        auto style = current_style();
         if (!style) {
             return false;
         }
+        const auto& rounding = m_compositor.config().decoration().rounding;
+        style->corner_radius = std::max(0, rounding.radius);
+        style->corner_power = rounding.power;
 
         bool has_nodes = false;
         for (const auto& out : m_compositor.outputs()) {

@@ -9,6 +9,7 @@
 #include <cmath>
 #include <limits>
 #include <memory>
+#include <numbers>
 #include <type_traits>
 #include <utility>
 
@@ -104,6 +105,53 @@ namespace frost::ui {
 
         [[nodiscard]] int scale_key(float scale) noexcept {
             return static_cast<int>(std::lround(sanitize_scale(scale) * 1000.0f));
+        }
+
+        void append_rounded_rect_path(cairo_t* cr, double x, double y, double w, double h, double radius,
+                                      double power) noexcept {
+            const double r = std::min({std::max(0.0, radius), w * 0.5, h * 0.5});
+            if (r <= 0.0) {
+                cairo_rectangle(cr, x, y, w, h);
+                return;
+            }
+
+            constexpr double half_pi = std::numbers::pi * 0.5;
+            const double p = std::isfinite(power) ? std::clamp(power, 1.0, 10.0) : 2.0;
+            if (std::abs(p - 2.0) < 1e-3) {
+                cairo_new_sub_path(cr);
+                cairo_arc(cr, x + w - r, y + r, r, -half_pi, 0.0);
+                cairo_arc(cr, x + w - r, y + h - r, r, 0.0, half_pi);
+                cairo_arc(cr, x + r, y + h - r, r, half_pi, std::numbers::pi);
+                cairo_arc(cr, x + r, y + r, r, std::numbers::pi, 3.0 * half_pi);
+                cairo_close_path(cr);
+                return;
+            }
+
+            const double exp = 2.0 / p;
+            const int steps = std::clamp(static_cast<int>(std::ceil(r * 0.75)), 8, 64);
+            const double cx_l = x + r;
+            const double cx_r = x + w - r;
+            const double cy_t = y + r;
+            const double cy_b = y + h - r;
+
+            auto trace_corner = [&](double cx, double cy, double sx, double sy, bool flip) noexcept {
+                for (int i = 1; i <= steps; ++i) {
+                    const double theta = (static_cast<double>(i) / steps) * half_pi;
+                    const double a = r * std::pow(std::sin(theta), exp);
+                    const double b = r * std::pow(std::cos(theta), exp);
+                    cairo_line_to(cr, cx + (sx * (flip ? b : a)), cy + (sy * (flip ? a : b)));
+                }
+            };
+
+            cairo_move_to(cr, cx_r, y);
+            trace_corner(cx_r, cy_t, 1.0, -1.0, false);
+            cairo_line_to(cr, x + w, cy_b);
+            trace_corner(cx_r, cy_b, 1.0, 1.0, true);
+            cairo_line_to(cr, cx_l, y + h);
+            trace_corner(cx_l, cy_b, -1.0, 1.0, false);
+            cairo_line_to(cr, x, cy_t);
+            trace_corner(cx_l, cy_t, -1.0, -1.0, true);
+            cairo_close_path(cr);
         }
 
     }
@@ -210,8 +258,32 @@ namespace frost::ui {
             return {};
         }
 
-        cairo_set_source_rgb(cr.get(), style.bg_color[0], style.bg_color[1], style.bg_color[2]);
-        cairo_paint(cr.get());
+        const double bw = style.border_width > 0
+                              ? std::max(1.0, std::round((static_cast<double>(style.border_width) / 2.0) * s))
+                              : 0.0;
+        const double inner_r = static_cast<double>(std::max(0, style.corner_radius)) * s;
+        const double outer_r = (inner_r > 0.0) ? (inner_r + bw) : 0.0;
+        const double power = static_cast<double>(style.corner_power);
+
+        if (bw > 0.0) {
+            append_rounded_rect_path(cr.get(), 0.0, 0.0, width, height, outer_r, power);
+            cairo_set_source_rgb(cr.get(), style.border_color[0], style.border_color[1], style.border_color[2]);
+            cairo_fill(cr.get());
+
+            const double inner_w = static_cast<double>(width) - (2.0 * bw);
+            const double inner_h = static_cast<double>(height) - (2.0 * bw);
+            if (inner_w > 0.0 && inner_h > 0.0) {
+                append_rounded_rect_path(cr.get(), bw, bw, inner_w, inner_h, inner_r, power);
+                cairo_set_source_rgb(cr.get(), style.bg_color[0], style.bg_color[1], style.bg_color[2]);
+                cairo_fill_preserve(cr.get());
+                cairo_clip(cr.get());
+            }
+        } else {
+            append_rounded_rect_path(cr.get(), 0.0, 0.0, width, height, inner_r, power);
+            cairo_set_source_rgb(cr.get(), style.bg_color[0], style.bg_color[1], style.bg_color[2]);
+            cairo_fill_preserve(cr.get());
+            cairo_clip(cr.get());
+        }
 
         cairo_move_to(cr.get(), pad_x - logical.x, pad_y - logical.y);
         const UniquePangoLayout layout = setup_layout(cr.get());
@@ -222,14 +294,6 @@ namespace frost::ui {
 
         cairo_set_source_rgb(cr.get(), style.fg_color[0], style.fg_color[1], style.fg_color[2]);
         pango_cairo_show_layout(cr.get(), layout.get());
-
-        if (style.border_width > 0) {
-            cairo_rectangle(cr.get(), 0.0, 0.0, width, height);
-            cairo_set_source_rgb(cr.get(), style.border_color[0], style.border_color[1], style.border_color[2]);
-            cairo_set_line_width(cr.get(),
-                                 std::max(2.0, std::round((static_cast<double>(style.border_width) / 2.0) * s) * 2.0));
-            cairo_stroke(cr.get());
-        }
 
         if (cairo_status(cr.get()) != CAIRO_STATUS_SUCCESS) {
             log_error("cairo error while rendering text box");
