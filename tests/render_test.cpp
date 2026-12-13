@@ -7,7 +7,9 @@
 #include <drm_fourcc.h>
 #include <gtest/gtest.h>
 
+#include <algorithm>
 #include <array>
+#include <cstdint>
 #include <memory>
 #include <optional>
 #include <vector>
@@ -197,6 +199,99 @@ namespace frost::render {
             EXPECT_EQ(shaders.tex_2d().program, 0U);
             EXPECT_EQ(shaders.tex_oes().program, 0U);
             EXPECT_EQ(shaders.output_encode().program, 0U);
+        }
+
+        TEST_F(ShaderCacheTest, BorderShaderComputesSubtractiveRingCoverage) {
+            ShaderCache shaders;
+            ASSERT_TRUE(shaders.init(m_egl.gl_exts()));
+            const auto& prog = shaders.border();
+            ASSERT_NE(prog.program, 0U);
+
+            constexpr int size = 16;
+            struct GlCleanup {
+                GLuint tex = 0;
+                GLuint fbo = 0;
+                GLuint vao = 0;
+
+                GlCleanup() = default;
+                GlCleanup(const GlCleanup&) = delete;
+                GlCleanup& operator=(const GlCleanup&) = delete;
+
+                ~GlCleanup() {
+                    glUseProgram(0);
+                    glBindVertexArray(0);
+                    glBindFramebuffer(GL_FRAMEBUFFER, 0);
+                    glBindTexture(GL_TEXTURE_2D, 0);
+                    if (vao != 0U) {
+                        glDeleteVertexArrays(1, &vao);
+                    }
+                    if (fbo != 0U) {
+                        glDeleteFramebuffers(1, &fbo);
+                    }
+                    if (tex != 0U) {
+                        glDeleteTextures(1, &tex);
+                    }
+                }
+            } gl{};
+
+            glGenTextures(1, &gl.tex);
+            glBindTexture(GL_TEXTURE_2D, gl.tex);
+            glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, size, size, 0, GL_RGBA, GL_UNSIGNED_BYTE, nullptr);
+            glGenFramebuffers(1, &gl.fbo);
+            glBindFramebuffer(GL_FRAMEBUFFER, gl.fbo);
+            glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, gl.tex, 0);
+            ASSERT_EQ(glCheckFramebufferStatus(GL_FRAMEBUFFER), static_cast<GLenum>(GL_FRAMEBUFFER_COMPLETE));
+            glGenVertexArrays(1, &gl.vao);
+            glBindVertexArray(gl.vao);
+            glViewport(0, 0, size, size);
+            glDisable(GL_BLEND);
+            glClearColor(0.0f, 0.0f, 0.0f, 0.0f);
+
+            const std::array<float, 9> proj{2.0f, 0.0f, 0.0f, 0.0f, 2.0f, 0.0f, -1.0f, -1.0f, 1.0f};
+            glUseProgram(prog.program);
+            glUniformMatrix3fv(prog.u_proj, 1, GL_FALSE, proj.data());
+            glUniform4f(prog.u_color, 1.0f, 1.0f, 1.0f, 1.0f);
+            glUniform2f(prog.u_outer_center, 8.0f, 8.0f);
+            glUniform2f(prog.u_inner_center, 8.0f, 8.0f);
+            glUniform1f(prog.u_round_power, 2.0f);
+
+            std::array<uint8_t, static_cast<size_t>(size) * static_cast<size_t>(size) * 4U> pixels{};
+
+            const auto render_border = [&](float out_half, float out_rad, float in_half, float in_rad) {
+                glClear(GL_COLOR_BUFFER_BIT);
+                glUniform2f(prog.u_outer_half, out_half, out_half);
+                glUniform1f(prog.u_outer_radius, out_rad);
+                glUniform2f(prog.u_inner_half, in_half, in_half);
+                glUniform1f(prog.u_inner_radius, in_rad);
+                glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
+                glReadPixels(0, 0, size, size, GL_RGBA, GL_UNSIGNED_BYTE, pixels.data());
+            };
+
+            const auto alpha_at = [&](int x, int y) {
+                const size_t idx = (static_cast<size_t>(y) * static_cast<size_t>(size)) + static_cast<size_t>(x);
+                return pixels[(idx * 4U) + 3U];
+            };
+
+            render_border(6.0f, 3.0f, 6.0f, 3.0f);
+            uint8_t max_alpha = 0;
+            for (int y = 0; y < size; ++y) {
+                for (int x = 0; x < size; ++x) {
+                    max_alpha = std::max(max_alpha, alpha_at(x, y));
+                }
+            }
+            EXPECT_EQ(max_alpha, 0U);
+
+            render_border(5.6f, 0.0f, 5.4f, 0.0f);
+            EXPECT_NEAR(alpha_at(2, 8), 51, 2);
+            EXPECT_EQ(alpha_at(8, 8), 0U);
+
+            render_border(6.0f, 4.0f, 4.0f, 2.0f);
+            EXPECT_EQ(alpha_at(2, 8), 255U);
+            EXPECT_EQ(alpha_at(8, 8), 0U);
+            EXPECT_EQ(alpha_at(2, 2), 0U);
+
+            render_border(6.0f, 3.0f, 0.0f, 0.0f);
+            EXPECT_EQ(alpha_at(8, 8), 255U);
         }
 
         TEST_F(ColorLutCacheTest, CachesTransformsAndClearsCleanly) {
