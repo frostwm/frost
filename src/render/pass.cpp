@@ -134,23 +134,44 @@ namespace frost::render {
             return 2;
         }
 
-        void add_dirty_clipped(PixmanRegion& dirty, const wlr_box& box, const pixman_region32_t* clip, int fb_w,
-                               int fb_h) noexcept {
+        [[nodiscard]] PixmanRegion clipped_draw_region(const wlr_box& box, const pixman_region32_t* clip, int fb_w,
+                                                       int fb_h) noexcept {
             const int x1 = std::clamp(box.x, 0, fb_w);
             const int y1 = std::clamp(box.y, 0, fb_h);
-            const int x2 = std::clamp(box.x + box.width, x1, fb_w);
-            const int y2 = std::clamp(box.y + box.height, y1, fb_h);
+            const int64_t right = static_cast<int64_t>(box.x) + box.width;
+            const int64_t bottom = static_cast<int64_t>(box.y) + box.height;
+            const int x2 = static_cast<int>(std::clamp(right, static_cast<int64_t>(x1), static_cast<int64_t>(fb_w)));
+            const int y2 = static_cast<int>(std::clamp(bottom, static_cast<int64_t>(y1), static_cast<int64_t>(fb_h)));
             if (x2 <= x1 || y2 <= y1) {
+                return {};
+            }
+            PixmanRegion region(x1, y1, x2 - x1, y2 - y1);
+            if (clip) {
+                pixman_region32_intersect(region.get(), region.get(), const_cast<pixman_region32_t*>(clip));
+            }
+            return region;
+        }
+
+        void clear_uncovered_linear(Renderer& renderer, const PixmanRegion& dirty,
+                                    const PixmanRegion& draw_region) noexcept {
+            PixmanRegion uncovered;
+            pixman_region32_subtract(uncovered.get(), const_cast<pixman_region32_t*>(draw_region.get()),
+                                     const_cast<pixman_region32_t*>(dirty.get()));
+            int nrects = 0;
+            const pixman_box32_t* rects = pixman_region32_rectangles(uncovered.get(), &nrects);
+            if (nrects <= 0) {
                 return;
             }
-            if (!clip) {
-                pixman_region32_union_rect(dirty.get(), dirty.get(), x1, y1, static_cast<unsigned>(x2 - x1),
-                                           static_cast<unsigned>(y2 - y1));
-                return;
+            renderer.set_scissor(true);
+            glClearColor(0.0f, 0.0f, 0.0f, 0.0f);
+            for (int i = 0; i < nrects; ++i) {
+                const int w = rects[i].x2 - rects[i].x1;
+                const int h = rects[i].y2 - rects[i].y1;
+                if (w > 0 && h > 0) {
+                    glScissor(rects[i].x1, rects[i].y1, w, h);
+                    glClear(GL_COLOR_BUFFER_BIT);
+                }
             }
-            PixmanRegion tmp(x1, y1, x2 - x1, y2 - y1);
-            pixman_region32_intersect(tmp.get(), tmp.get(), const_cast<pixman_region32_t*>(clip));
-            pixman_region32_union(dirty.get(), dirty.get(), tmp.get());
         }
 
         [[nodiscard]] float gamma22_channel_to_linear(float v) noexcept {
@@ -303,10 +324,6 @@ namespace frost::render {
                 }
                 pass->color_transform = wlr_color_transform_ref(options->color_transform);
                 pass->use_linear = true;
-                renderer.bind_fbo(target->linear_fbo);
-                renderer.set_scissor(false);
-                glClearColor(0.0f, 0.0f, 0.0f, 0.0f);
-                glClear(GL_COLOR_BUFFER_BIT);
             }
             if (options->signal_timeline) {
                 pass->signal_timeline = wlr_drm_syncobj_timeline_ref(options->signal_timeline);
@@ -332,15 +349,25 @@ namespace frost::render {
             return;
         }
 
-        const auto& prog = renderer->shaders().rect();
-        renderer->bind_fbo(use_linear ? target->linear_fbo : target->fbo);
-        renderer->set_viewport(width, height);
-        renderer->bind_vao(renderer->quad_vao());
-        renderer->use_program(prog.program);
-
         const bool has_round = is_round_clip_active(round_clip);
         const bool blend =
             (options.blend_mode == WLR_RENDER_BLEND_MODE_PREMULTIPLIED) && (options.color.a < 1.0f || has_round);
+        PixmanRegion draw_region;
+        if (use_linear) {
+            draw_region = clipped_draw_region(box, options.clip, width, height);
+            if (!draw_region.not_empty()) {
+                return;
+            }
+        }
+
+        const auto& prog = renderer->shaders().rect();
+        renderer->bind_fbo(use_linear ? target->linear_fbo : target->fbo);
+        if (use_linear && (blend || has_round)) {
+            clear_uncovered_linear(*renderer, dirty, draw_region);
+        }
+        renderer->set_viewport(width, height);
+        renderer->bind_vao(renderer->quad_vao());
+        renderer->use_program(prog.program);
         renderer->set_blend(blend);
 
         const auto [r, g, b, a] = to_pass_color(options.color, use_linear);
@@ -353,7 +380,7 @@ namespace frost::render {
 
         draw_clipped(*renderer, options.clip, width, height);
         if (use_linear) {
-            add_dirty_clipped(dirty, box, options.clip, width, height);
+            pixman_region32_union(dirty.get(), dirty.get(), draw_region.get());
         }
     }
 
@@ -370,7 +397,18 @@ namespace frost::render {
             return;
         }
 
+        PixmanRegion draw_region;
+        if (use_linear) {
+            draw_region = clipped_draw_region(options.outer_box, options.clip, width, height);
+            if (!draw_region.not_empty()) {
+                return;
+            }
+        }
+
         renderer->bind_fbo(use_linear ? target->linear_fbo : target->fbo);
+        if (use_linear) {
+            clear_uncovered_linear(*renderer, dirty, draw_region);
+        }
         renderer->set_viewport(width, height);
         renderer->bind_vao(renderer->quad_vao());
         renderer->use_program(prog.program);
@@ -403,7 +441,7 @@ namespace frost::render {
 
         draw_clipped(*renderer, options.clip, width, height);
         if (use_linear) {
-            add_dirty_clipped(dirty, options.outer_box, options.clip, width, height);
+            pixman_region32_union(dirty.get(), dirty.get(), draw_region.get());
         }
     }
 
@@ -424,6 +462,14 @@ namespace frost::render {
         wlr_render_texture_options_get_dst_box(&options, &dst);
         if (src.width <= 0.0 || src.height <= 0.0 || dst.width <= 0 || dst.height <= 0) {
             return;
+        }
+
+        PixmanRegion draw_region;
+        if (use_linear) {
+            draw_region = clipped_draw_region(dst, options.clip, width, height);
+            if (!draw_region.not_empty()) {
+                return;
+            }
         }
 
         if (options.wait_timeline) {
@@ -470,6 +516,9 @@ namespace frost::render {
                                 : 0;
 
         renderer->bind_fbo(use_linear ? target->linear_fbo : target->fbo);
+        if (use_linear && (blend || has_round)) {
+            clear_uncovered_linear(*renderer, dirty, draw_region);
+        }
         renderer->set_viewport(width, height);
         renderer->set_blend(blend);
 
@@ -499,7 +548,7 @@ namespace frost::render {
         }
 
         if (use_linear) {
-            add_dirty_clipped(dirty, dst, options.clip, width, height);
+            pixman_region32_union(dirty.get(), dirty.get(), draw_region.get());
         }
     }
 
