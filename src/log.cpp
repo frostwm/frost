@@ -33,21 +33,16 @@ namespace frost {
             {.name = "DEBUG", .color = "\033[34m"},
         });
 
-        std::string_view determine_target(std::string_view file_and_line, char (&out)[32]) {
-            if (const auto src_pos = file_and_line.rfind("src/"); src_pos != std::string_view::npos) {
-                auto file_part = file_and_line.substr(src_pos + 4);
-                if (const auto slash_pos = file_part.rfind('/'); slash_pos != std::string_view::npos) {
-                    file_part = file_part.substr(slash_pos + 1);
-                }
-                const auto stem_end = file_part.find_first_of(".:");
-                const auto stem = file_part.substr(0, stem_end);
-                if (stem == "main" || stem.empty()) {
-                    return "frost";
-                }
-                const auto res = std::format_to_n(out, sizeof(out), "frost::{}", stem);
-                return std::string_view(out, res.out);
+        std::string_view determine_target(std::string_view file_path, char (&out)[32]) {
+            if (const auto slash_pos = file_path.rfind('/'); slash_pos != std::string_view::npos) {
+                file_path = file_path.substr(slash_pos + 1);
             }
-            return file_and_line.empty() ? "frost" : "wlroots";
+            const auto stem = file_path.substr(0, file_path.find('.'));
+            if (stem == "main" || stem.empty()) {
+                return "frost";
+            }
+            const auto res = std::format_to_n(out, sizeof(out), "frost::{}", stem);
+            return std::string_view(out, res.out);
         }
 
         void emit_formatted_line(wlr_log_importance importance, std::string_view target, std::string_view msg) {
@@ -72,10 +67,6 @@ namespace frost {
         }
 
         void log_callback(wlr_log_importance importance, const char* fmt, va_list args) {
-            if (importance > s_verbosity) {
-                return;
-            }
-
             char buffer[2048];
             const int len = std::vsnprintf(buffer, sizeof(buffer), fmt, args);
             if (len <= 0) {
@@ -83,25 +74,15 @@ namespace frost {
             }
 
             const size_t actual_len = std::min(static_cast<size_t>(len), sizeof(buffer) - 1);
-            const std::string_view full_msg(buffer, actual_len);
-            std::string_view file_and_line;
-            std::string_view msg = full_msg;
+            std::string_view msg(buffer, actual_len);
 
-            if (full_msg.starts_with('[')) {
-                if (const auto close_bracket = full_msg.find("] "); close_bracket != std::string_view::npos) {
-                    file_and_line = full_msg.substr(1, close_bracket - 1);
-                    msg = full_msg.substr(close_bracket + 2);
+            if (msg.starts_with('[')) {
+                if (const auto close_bracket = msg.find("] "); close_bracket != std::string_view::npos) {
+                    msg = msg.substr(close_bracket + 2);
                 }
             }
 
-            char target_buf[32];
-            const std::string_view target = determine_target(file_and_line, target_buf);
-
-            if (target == "wlroots" && s_verbosity < WLR_DEBUG && importance > WLR_ERROR) {
-                return;
-            }
-
-            emit_formatted_line(importance, target, msg);
+            emit_formatted_line(importance, "wlroots", msg);
         }
     }
 
@@ -130,7 +111,10 @@ namespace frost {
         } catch (...) {
             s_tz = nullptr;
         }
-        wlr_log_init(WLR_DEBUG, log_callback);
+        const wlr_log_importance wlr_verbosity = (importance == WLR_SILENT)  ? WLR_SILENT
+                                                 : (importance >= WLR_DEBUG) ? WLR_DEBUG
+                                                                             : WLR_ERROR;
+        wlr_log_init(wlr_verbosity, log_callback);
     }
 
 }
