@@ -492,6 +492,8 @@ namespace frost::scene {
             walk_visible_nodes(tree, 0, 0, std::nullopt, std::nullopt, out_box, nullptr, on_rect, on_border, on_buffer);
         }
 
+        constexpr float k_pq_sdr_luminance_mult = 10000.0f / 203.0f;
+
         [[nodiscard]] bool is_default_scanout_color(const Buffer* b) noexcept {
             const auto tf = b->transfer_function();
             if (tf != static_cast<wlr_color_transfer_function>(0) && tf != WLR_COLOR_TRANSFER_FUNCTION_GAMMA22 &&
@@ -941,6 +943,7 @@ namespace frost::scene {
                 }
             } else if (item.kind == RenderItem::Kind::Buffer && item.buffer && item.texture) {
                 const float alpha = item.buffer->opacity();
+                const auto tf = item.buffer->transfer_function();
                 const auto& primaries = item.buffer->primaries();
                 wlr_render_texture_options topts{
                     .texture = item.texture,
@@ -952,11 +955,12 @@ namespace frost::scene {
                                                               m_output->transform),
                     .filter_mode = item.buffer->filter_mode(),
                     .blend_mode = WLR_RENDER_BLEND_MODE_PREMULTIPLIED,
-                    .transfer_function = item.buffer->transfer_function(),
+                    .transfer_function = tf,
                     .primaries = primaries ? &*primaries : nullptr,
                     .color_encoding = item.buffer->color_encoding(),
                     .color_range = item.buffer->color_range(),
-                    .luminance_multiplier = nullptr,
+                    .luminance_multiplier =
+                        (tf == WLR_COLOR_TRANSFER_FUNCTION_ST2084_PQ) ? &k_pq_sdr_luminance_mult : nullptr,
                     .wait_timeline = nullptr,
                     .wait_point = 0,
                 };

@@ -43,6 +43,50 @@ namespace frost::render {
             std::optional<EglContextGuard> m_guard;
         };
 
+        struct GlRenderTarget {
+            GLuint tex = 0;
+            GLuint fbo = 0;
+            GLuint vao = 0;
+
+            GlRenderTarget() = default;
+            GlRenderTarget(const GlRenderTarget&) = delete;
+            GlRenderTarget& operator=(const GlRenderTarget&) = delete;
+
+            ~GlRenderTarget() {
+                glUseProgram(0);
+                glBindVertexArray(0);
+                glBindFramebuffer(GL_FRAMEBUFFER, 0);
+                glBindTexture(GL_TEXTURE_2D, 0);
+                if (vao != 0U) {
+                    glDeleteVertexArrays(1, &vao);
+                }
+                if (fbo != 0U) {
+                    glDeleteFramebuffers(1, &fbo);
+                }
+                if (tex != 0U) {
+                    glDeleteTextures(1, &tex);
+                }
+            }
+
+            [[nodiscard]] bool init(int size) {
+                glGenTextures(1, &tex);
+                glBindTexture(GL_TEXTURE_2D, tex);
+                glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, size, size, 0, GL_RGBA, GL_UNSIGNED_BYTE, nullptr);
+                glGenFramebuffers(1, &fbo);
+                glBindFramebuffer(GL_FRAMEBUFFER, fbo);
+                glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, tex, 0);
+                if (glCheckFramebufferStatus(GL_FRAMEBUFFER) != static_cast<GLenum>(GL_FRAMEBUFFER_COMPLETE)) {
+                    return false;
+                }
+                glGenVertexArrays(1, &vao);
+                glBindVertexArray(vao);
+                glViewport(0, 0, size, size);
+                glDisable(GL_BLEND);
+                glClearColor(0.0f, 0.0f, 0.0f, 0.0f);
+                return true;
+            }
+        };
+
         class ShaderCacheTest : public SoftwareGlTest {};
         class ColorLutCacheTest : public SoftwareGlTest {};
 
@@ -208,44 +252,8 @@ namespace frost::render {
             ASSERT_NE(prog.program, 0U);
 
             constexpr int size = 16;
-            struct GlCleanup {
-                GLuint tex = 0;
-                GLuint fbo = 0;
-                GLuint vao = 0;
-
-                GlCleanup() = default;
-                GlCleanup(const GlCleanup&) = delete;
-                GlCleanup& operator=(const GlCleanup&) = delete;
-
-                ~GlCleanup() {
-                    glUseProgram(0);
-                    glBindVertexArray(0);
-                    glBindFramebuffer(GL_FRAMEBUFFER, 0);
-                    glBindTexture(GL_TEXTURE_2D, 0);
-                    if (vao != 0U) {
-                        glDeleteVertexArrays(1, &vao);
-                    }
-                    if (fbo != 0U) {
-                        glDeleteFramebuffers(1, &fbo);
-                    }
-                    if (tex != 0U) {
-                        glDeleteTextures(1, &tex);
-                    }
-                }
-            } gl{};
-
-            glGenTextures(1, &gl.tex);
-            glBindTexture(GL_TEXTURE_2D, gl.tex);
-            glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, size, size, 0, GL_RGBA, GL_UNSIGNED_BYTE, nullptr);
-            glGenFramebuffers(1, &gl.fbo);
-            glBindFramebuffer(GL_FRAMEBUFFER, gl.fbo);
-            glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, gl.tex, 0);
-            ASSERT_EQ(glCheckFramebufferStatus(GL_FRAMEBUFFER), static_cast<GLenum>(GL_FRAMEBUFFER_COMPLETE));
-            glGenVertexArrays(1, &gl.vao);
-            glBindVertexArray(gl.vao);
-            glViewport(0, 0, size, size);
-            glDisable(GL_BLEND);
-            glClearColor(0.0f, 0.0f, 0.0f, 0.0f);
+            GlRenderTarget target;
+            ASSERT_TRUE(target.init(size));
 
             const std::array<float, 9> proj{2.0f, 0.0f, 0.0f, 0.0f, 2.0f, 0.0f, -1.0f, -1.0f, 1.0f};
             glUseProgram(prog.program);
@@ -292,6 +300,67 @@ namespace frost::render {
 
             render_border(6.0f, 3.0f, 0.0f, 0.0f);
             EXPECT_EQ(alpha_at(8, 8), 255U);
+        }
+
+        TEST_F(ShaderCacheTest, TexShaderDecodesNormalizedPqWithLuminanceMultiplier) {
+            ShaderCache shaders;
+            ASSERT_TRUE(shaders.init(m_egl.gl_exts()));
+            const auto& prog = shaders.tex_2d();
+            ASSERT_NE(prog.program, 0U);
+
+            GlRenderTarget target;
+            ASSERT_TRUE(target.init(1));
+
+            struct SrcTexCleanup {
+                GLuint id = 0;
+
+                SrcTexCleanup() = default;
+                SrcTexCleanup(const SrcTexCleanup&) = delete;
+                SrcTexCleanup& operator=(const SrcTexCleanup&) = delete;
+
+                ~SrcTexCleanup() {
+                    glBindTexture(GL_TEXTURE_2D, 0);
+                    if (id != 0U) {
+                        glDeleteTextures(1, &id);
+                    }
+                }
+            } src_tex{};
+            glGenTextures(1, &src_tex.id);
+
+            glActiveTexture(GL_TEXTURE0);
+            glBindTexture(GL_TEXTURE_2D, src_tex.id);
+            glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+            glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+            glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+            glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+
+            const std::array<float, 9> proj{2.0f, 0.0f, 0.0f, 0.0f, 2.0f, 0.0f, -1.0f, -1.0f, 1.0f};
+            const std::array<float, 9> tex_proj{1.0f, 0.0f, 0.0f, 0.0f, 1.0f, 0.0f, 0.0f, 0.0f, 1.0f};
+            glUseProgram(prog.program);
+            glUniformMatrix3fv(prog.u_proj, 1, GL_FALSE, proj.data());
+            glUniformMatrix3fv(prog.u_tex_proj, 1, GL_FALSE, tex_proj.data());
+            glUniform1i(prog.u_tex, 0);
+            glUniform1f(prog.u_alpha, 1.0f);
+            glUniform1i(prog.u_has_alpha, 0);
+            glUniform1i(prog.u_tf, 3);
+            glUniform1i(prog.u_has_color_matrix, 0);
+            glUniform1i(prog.u_encode_output, 1);
+            glUniform1f(prog.u_round_radius, 0.0f);
+
+            const auto eval_pq = [&](uint8_t pq_val, float lum_mult) {
+                const std::array<uint8_t, 4> src_px{pq_val, pq_val, pq_val, 255};
+                glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, 1, 1, 0, GL_RGBA, GL_UNSIGNED_BYTE, src_px.data());
+                glUniform1f(prog.u_luminance_mult, lum_mult);
+                glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
+                std::array<uint8_t, 4> out_px{};
+                glReadPixels(0, 0, 1, 1, GL_RGBA, GL_UNSIGNED_BYTE, out_px.data());
+                return out_px[0];
+            };
+
+            constexpr float sdr_mult = 10000.0f / 203.0f;
+            EXPECT_NEAR(eval_pq(148, 1.0f), 43, 2);
+            EXPECT_NEAR(eval_pq(148, sdr_mult), 255, 2);
+            EXPECT_NEAR(eval_pq(130, sdr_mult), 186, 2);
         }
 
         TEST_F(ColorLutCacheTest, CachesTransformsAndClearsCleanly) {
