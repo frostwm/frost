@@ -914,7 +914,6 @@ namespace frost {
         dismiss_popups(window->scene_tree());
 
         Output& out = old_ws->output();
-        out.animation().cancel();
         log_debug("moving window to workspace {} on output '{}'", id, out.raw()->name);
 
         Workspace& new_ws = out.workspace(id);
@@ -1044,9 +1043,6 @@ namespace frost {
             m_input->cursor().cancel_grab();
             cancel_workspace_swipe();
             dismiss_popups(focused->scene_tree());
-
-            cur->animation().cancel();
-            adj->animation().cancel();
 
             if (focused->is_floating()) {
                 focused->set_placed(false);
@@ -1369,7 +1365,6 @@ namespace frost {
         set_focused_output(&layer->output());
         if (layer->is_exclusive()) {
             cancel_interactions({
-                .animations = true,
                 .window_pick = false,
                 .except_popup_root = layer->scene_tree(),
             });

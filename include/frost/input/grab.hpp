@@ -3,7 +3,6 @@
 #include "frost/layout.hpp"
 #include "frost/wlroots.hpp"
 
-#include <cmath>
 #include <cstdint>
 #include <memory>
 
@@ -16,9 +15,7 @@ namespace frost::input {
 
     class Grab {
     public:
-        Grab(Window* window, uint32_t button, double cursor_x, double cursor_y) noexcept
-            : m_window(window), m_cursor_start_x(cursor_x), m_cursor_start_y(cursor_y), m_cursor_x(cursor_x),
-              m_cursor_y(cursor_y), m_button(button) {}
+        Grab(Window* window, uint32_t button, double cursor_x, double cursor_y) noexcept;
         virtual ~Grab() = default;
 
         Grab(const Grab&) = delete;
@@ -29,13 +26,7 @@ namespace frost::input {
         [[nodiscard]] Window* window() const noexcept { return m_window; }
         [[nodiscard]] uint32_t button() const noexcept { return m_button; }
 
-        void on_motion(double cursor_x, double cursor_y) {
-            m_cursor_x = cursor_x;
-            m_cursor_y = cursor_y;
-            const int dx = static_cast<int>(std::round(cursor_x - m_cursor_start_x));
-            const int dy = static_cast<int>(std::round(cursor_y - m_cursor_start_y));
-            update(dx, dy);
-        }
+        void on_motion(double cursor_x, double cursor_y);
 
         virtual void start() = 0;
         virtual void update(int dx, int dy) = 0;
@@ -46,8 +37,10 @@ namespace frost::input {
         [[nodiscard]] virtual bool involves_window(const Window* window) const noexcept { return m_window == window; }
 
     protected:
+        [[nodiscard]] int workspace_offset_x() const noexcept;
+
         Window* m_window;
-        double m_cursor_start_x;
+        double m_local_start_x;
         double m_cursor_start_y;
         double m_cursor_x;
         double m_cursor_y;

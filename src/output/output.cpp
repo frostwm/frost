@@ -1,6 +1,7 @@
 #include "frost/output.hpp"
 #include "frost/compositor.hpp"
 #include "frost/config.hpp"
+#include "frost/input.hpp"
 #include "frost/layer.hpp"
 #include "frost/log.hpp"
 #include "frost/scene.hpp"
@@ -104,6 +105,17 @@ namespace frost {
 
         const bool was_animating = m_animation.is_active();
         m_animation.step(*this);
+        if (was_animating && m_compositor.has_input()) {
+            auto& cursor = m_compositor.input().cursor();
+            const bool grab_refreshed = cursor.refresh_grab(this);
+            if (grab_refreshed && m_animation.is_active() && m_compositor.outputs().size() > 1 && m_active_workspace &&
+                m_active_workspace->tree() && m_active_workspace->tree()->enabled()) {
+                m_active_workspace->apply_slide_clip(m_active_workspace->tree()->x());
+            }
+            if (m_animation.is_active() && m_compositor.output_at(cursor.x(), cursor.y()) == this) {
+                cursor.update_focus();
+            }
+        }
         if (was_animating && !m_animation.is_active()) {
             m_compositor.on_animation_finished();
         }

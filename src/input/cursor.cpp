@@ -25,6 +25,14 @@ namespace frost::input {
             return nullptr;
         }
 
+        [[nodiscard]] bool is_outgoing_window(const Window* window) noexcept {
+            if (!window) {
+                return false;
+            }
+            const Workspace* ws = window->workspace();
+            return ws && ws != &ws->output().active_workspace();
+        }
+
     }
 
     Cursor::Cursor(Input& input)
@@ -187,7 +195,7 @@ namespace frost::input {
             if (const Window* win = Window::try_from(root)) {
                 const Workspace* ws = win->workspace();
                 if (!ws || !ws->output().is_enabled() || ws != &ws->output().active_workspace() ||
-                    ws->output().animation().is_busy()) {
+                    comp.is_workspace_swiping()) {
                     return false;
                 }
             } else if (const Layer* layer = Layer::try_from(root)) {
@@ -215,9 +223,10 @@ namespace frost::input {
             end_grab(false);
         }
 
+        const int ws_x = window->workspace() ? window->workspace()->slide_offset_x() : 0;
         if (button == btn_right) {
             if (window->is_tiled() && window->workspace()) {
-                auto session = window->workspace()->begin_tiled_resize(window, m_wlr_cursor->x, m_wlr_cursor->y);
+                auto session = window->workspace()->begin_tiled_resize(window, m_wlr_cursor->x - ws_x, m_wlr_cursor->y);
                 if (!session) {
                     return;
                 }
@@ -225,7 +234,7 @@ namespace frost::input {
                                                            std::move(session));
             } else if (window->is_floating()) {
                 const wlr_box box = window->geometry_box();
-                const double rel_x = m_wlr_cursor->x - box.x;
+                const double rel_x = (m_wlr_cursor->x - ws_x) - box.x;
                 const double rel_y = m_wlr_cursor->y - box.y;
                 uint32_t edges = WLR_EDGE_NONE;
 
@@ -280,6 +289,22 @@ namespace frost::input {
         }
     }
 
+    bool Cursor::refresh_grab(const Output* output) {
+        if (!m_grab || !output) {
+            return false;
+        }
+        const Window* win = m_grab->window();
+        if (!win || win->output() != output) {
+            return false;
+        }
+        if (!m_grab->is_valid()) {
+            end_grab(false);
+            return false;
+        }
+        m_grab->on_motion(m_wlr_cursor->x, m_wlr_cursor->y);
+        return true;
+    }
+
     void Cursor::toggle_grab_floating() {
         if (!m_grab) {
             return;
@@ -309,7 +334,7 @@ namespace frost::input {
             m_grab = std::make_unique<TiledMoveGrab>(window, btn_left, m_wlr_cursor->x, m_wlr_cursor->y);
             m_grab->start();
             ws->arrange();
-            ws->swap_tiled_at(window, m_wlr_cursor->x, m_wlr_cursor->y);
+            ws->swap_tiled_at(window, m_wlr_cursor->x - ws->slide_offset_x(), m_wlr_cursor->y);
         }
     }
 
@@ -465,54 +490,55 @@ namespace frost::input {
                 }
             }
         } else if (event->state == WL_POINTER_BUTTON_STATE_PRESSED) {
-            const auto* excl = m_input.compositor().exclusive_layer();
-            if (!excl) {
-                m_input.compositor().set_focused_output(nullptr);
-                if (Output* out = m_input.compositor().focused_output(); out && out->animation().is_active()) {
-                    out->animation().cancel();
-                    m_input.compositor().on_animation_finished();
-                }
-            }
-
             double sx = 0.0;
             double sy = 0.0;
             wlr_surface* surface = nullptr;
             Window* window =
                 m_input.compositor().scene().window_at(m_wlr_cursor->x, m_wlr_cursor->y, &surface, &sx, &sy);
+            const auto* excl = m_input.compositor().exclusive_layer();
             if (excl) {
                 if (const auto* layer = matching_exclusive_layer(surface, excl)) {
                     m_input.compositor().set_focused_output(&layer->output());
                     m_input.compositor().focus_surface(layer->surface());
                 }
-            } else if (window != nullptr) {
-                m_input.compositor().focus_window(window, false);
-
-                wlr_keyboard* keyboard = m_input.seat().keyboard();
-                const uint32_t mods = keyboard ? (wlr_keyboard_get_modifiers(keyboard) & key_modifier_mask) : 0;
-                const bool can_tiled_resize = event->button == btn_right && window->is_tiled() && window->workspace() &&
-                                              window->workspace()->can_tiled_resize();
-                const bool can_tiled_move = event->button == btn_left && window->is_tiled() && window->workspace();
-                if (mods == m_input.compositor().mod_key() && window == m_input.compositor().focused_window() &&
-                    (event->button == btn_left || event->button == btn_right) &&
-                    (window->is_floating() || can_tiled_resize || can_tiled_move)) {
-                    m_input.seat().notify_activity();
-                    start_grab(window, event->button);
-                    return;
+            } else if (is_outgoing_window(window ? window : Window::try_from(root_popup_parent(surface)))) {
+                m_input.seat().notify_activity();
+                if (!std::ranges::contains(m_consumed_buttons, event->button)) {
+                    m_consumed_buttons.push_back(event->button);
                 }
-            } else if (surface != nullptr) {
-                if (auto* layer = Layer::try_from(root_popup_parent(surface)); layer && layer->is_focusable()) {
-                    m_input.compositor().set_focused_output(&layer->output());
-                    m_input.compositor().focus_surface(layer->surface());
-                } else if (auto* popup = m_input.compositor().find_popup(surface); popup && popup->wants_focus()) {
-                    m_input.compositor().set_focused_output(
-                        m_input.compositor().output_at(m_wlr_cursor->x, m_wlr_cursor->y));
-                    popup->set_activated(true);
-                    m_input.compositor().focus_surface(surface);
-                } else {
-                    m_input.compositor().focus_window(m_input.compositor().focused_window(), false);
-                }
+                return;
             } else {
-                m_input.compositor().focus_window(nullptr, false);
+                m_input.compositor().set_focused_output(nullptr);
+                if (window != nullptr) {
+                    m_input.compositor().focus_window(window, false);
+
+                    wlr_keyboard* keyboard = m_input.seat().keyboard();
+                    const uint32_t mods = keyboard ? (wlr_keyboard_get_modifiers(keyboard) & key_modifier_mask) : 0;
+                    const bool can_tiled_resize = event->button == btn_right && window->is_tiled() &&
+                                                  window->workspace() && window->workspace()->can_tiled_resize();
+                    const bool can_tiled_move = event->button == btn_left && window->is_tiled() && window->workspace();
+                    if (mods == m_input.compositor().mod_key() && window == m_input.compositor().focused_window() &&
+                        (event->button == btn_left || event->button == btn_right) &&
+                        (window->is_floating() || can_tiled_resize || can_tiled_move)) {
+                        m_input.seat().notify_activity();
+                        start_grab(window, event->button);
+                        return;
+                    }
+                } else if (surface != nullptr) {
+                    if (auto* layer = Layer::try_from(root_popup_parent(surface)); layer && layer->is_focusable()) {
+                        m_input.compositor().set_focused_output(&layer->output());
+                        m_input.compositor().focus_surface(layer->surface());
+                    } else if (auto* popup = m_input.compositor().find_popup(surface); popup && popup->wants_focus()) {
+                        m_input.compositor().set_focused_output(
+                            m_input.compositor().output_at(m_wlr_cursor->x, m_wlr_cursor->y));
+                        popup->set_activated(true);
+                        m_input.compositor().focus_surface(surface);
+                    } else {
+                        m_input.compositor().focus_window(m_input.compositor().focused_window(), false);
+                    }
+                } else {
+                    m_input.compositor().focus_window(nullptr, false);
+                }
             }
         }
         m_input.seat().notify_button(event->time_msec, event->button, event->state);
@@ -638,6 +664,10 @@ namespace frost::input {
                     m_input.seat().clear_pointer_focus();
                     return;
                 }
+                if (is_outgoing_window(Window::try_from(root_popup_parent(surface)))) {
+                    m_input.seat().clear_pointer_focus();
+                    return;
+                }
             }
             if (from_motion && comp.config().focus_follows_mouse() && !comp.is_locked() &&
                 !m_input.seat().is_drag_active()) {
@@ -668,12 +698,6 @@ namespace frost::input {
             if (!m_grab->is_valid()) {
                 end_grab(false);
             }
-            return;
-        }
-
-        wlr_output* wlr_out =
-            wlr_output_layout_output_at(m_input.compositor().output_layout(), m_wlr_cursor->x, m_wlr_cursor->y);
-        if (Output* out = m_input.compositor().output_from_wlr(wlr_out); out && out->animation().is_active()) {
             return;
         }
 

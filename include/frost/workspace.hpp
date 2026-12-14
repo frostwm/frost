@@ -26,6 +26,7 @@ namespace frost {
         [[nodiscard]] uint32_t id() const noexcept { return m_id; }
         [[nodiscard]] Output& output() const noexcept { return m_output; }
         [[nodiscard]] scene::Tree* tree() const noexcept { return m_tree; }
+        [[nodiscard]] int slide_offset_x() const noexcept { return (m_tree && m_tree->enabled()) ? m_tree->x() : 0; }
         [[nodiscard]] std::span<Window* const> focus_stack() const noexcept { return m_focus_stack; }
         [[nodiscard]] std::span<Window* const> windows() const noexcept { return m_windows; }
         [[nodiscard]] Window* focused_window() const noexcept {

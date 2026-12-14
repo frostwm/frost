@@ -5,8 +5,26 @@
 #include "frost/workspace.hpp"
 
 #include <algorithm>
+#include <cmath>
 
 namespace frost::input {
+
+    Grab::Grab(Window* window, uint32_t button, double cursor_x, double cursor_y) noexcept
+        : m_window(window), m_local_start_x(cursor_x - workspace_offset_x()), m_cursor_start_y(cursor_y),
+          m_cursor_x(cursor_x), m_cursor_y(cursor_y), m_button(button) {}
+
+    void Grab::on_motion(double cursor_x, double cursor_y) {
+        m_cursor_x = cursor_x;
+        m_cursor_y = cursor_y;
+        const int dx = static_cast<int>(std::round((cursor_x - workspace_offset_x()) - m_local_start_x));
+        const int dy = static_cast<int>(std::round(cursor_y - m_cursor_start_y));
+        update(dx, dy);
+    }
+
+    int Grab::workspace_offset_x() const noexcept {
+        const Workspace* ws = m_window ? m_window->workspace() : nullptr;
+        return ws ? ws->slide_offset_x() : 0;
+    }
 
     bool Grab::is_valid() const {
         return !m_window->compositor().is_locked() && m_window->is_mapped() &&
@@ -26,8 +44,16 @@ namespace frost::input {
         if (commit && m_window->is_mapped()) {
             Compositor& comp = m_window->compositor();
             if (Output* out = comp.output_at(m_cursor_x, m_cursor_y); out && m_window->output() != out) {
-                out->animation().cancel();
+                const int old_ws_x = workspace_offset_x();
+                const int new_ws_x = out->active_workspace().slide_offset_x();
+                const wlr_box cur = m_window->geometry_box();
+                if (old_ws_x != 0 || new_ws_x != 0) {
+                    m_window->set_position(cur.x + old_ws_x - new_ws_x, cur.y);
+                }
                 m_window->set_output(out);
+                if (new_ws_x != 0) {
+                    m_window->set_position(cur.x + old_ws_x, cur.y);
+                }
                 comp.set_focused_output(out);
                 comp.refocus();
             }
@@ -51,18 +77,19 @@ namespace frost::input {
 
     void TiledMoveGrab::update(int dx, int dy) {
         m_window->move_scene_tree(m_initial_box.x + dx, m_initial_box.y + dy);
-        m_workspace.swap_tiled_at(m_window, m_cursor_x, m_cursor_y);
+        m_workspace.swap_tiled_at(m_window, m_cursor_x - workspace_offset_x(), m_cursor_y);
     }
 
     void TiledMoveGrab::end(bool commit) {
         if (commit && m_window->is_mapped()) {
             Compositor& comp = m_window->compositor();
             if (Output* out = comp.output_at(m_cursor_x, m_cursor_y); out && m_window->output() != out) {
-                out->animation().cancel();
+                const int old_ws_x = workspace_offset_x();
+                const int new_ws_x = out->active_workspace().slide_offset_x();
                 const wlr_box cur = m_window->geometry_box();
-                m_window->set_position(cur.x, cur.y);
+                m_window->set_position(cur.x + old_ws_x - new_ws_x, cur.y);
                 m_window->set_output(out);
-                out->active_workspace().swap_tiled_at(m_window, m_cursor_x, m_cursor_y);
+                out->active_workspace().swap_tiled_at(m_window, m_cursor_x - new_ws_x, m_cursor_y);
                 comp.set_focused_output(out);
                 comp.refocus();
                 return;

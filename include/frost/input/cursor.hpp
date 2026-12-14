@@ -13,6 +13,7 @@
 
 namespace frost {
     class Input;
+    class Output;
     class Window;
     class Workspace;
 }
@@ -59,6 +60,7 @@ namespace frost::input {
         void warp(double lx, double ly) noexcept { wlr_cursor_warp(m_wlr_cursor, nullptr, lx, ly); }
 
         void update_focus();
+        bool refresh_grab(const Output* output);
         void cancel_grab(const Window* window = nullptr);
         void clear_grab() noexcept;
         void clear_button_grab() noexcept { m_button_grab = false; }
