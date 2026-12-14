@@ -8,6 +8,7 @@
 #include <cmath>
 #include <memory>
 #include <optional>
+#include <span>
 #include <variant>
 #include <vector>
 
@@ -122,14 +123,45 @@ namespace frost {
         TimePoint m_last_time{};
     };
 
+    class SlideStrip {
+    public:
+        struct Entry {
+            Workspace* workspace = nullptr;
+            int offset = 0;
+        };
+
+        using EvictFn = void (*)(Workspace*) noexcept;
+
+        [[nodiscard]] Workspace* current() const noexcept { return m_current; }
+        [[nodiscard]] int span() const noexcept { return m_span; }
+        [[nodiscard]] double value() const noexcept { return m_spring.value(); }
+        [[nodiscard]] double velocity() const noexcept { return m_spring.velocity(); }
+        [[nodiscard]] bool is_settled() const noexcept { return m_spring.is_settled(); }
+        [[nodiscard]] const SpringConfig& config() const noexcept { return m_spring.config(); }
+        [[nodiscard]] std::span<const Entry> entries() const noexcept { return m_entries; }
+
+        void reset_pair(Workspace* from, Workspace* to, int span, int outgoing_offset, double start_x, double start_v);
+        void transition(Workspace* from, uint32_t from_id, Workspace* to, uint32_t to_id, int span,
+                        EvictFn on_evict = nullptr);
+        void advance(double dt, EvictFn on_evict = nullptr) noexcept;
+
+    private:
+        void prune(Workspace* keep_a, Workspace* keep_b, EvictFn on_evict) noexcept;
+
+        Spring m_spring{};
+        Workspace* m_current = nullptr;
+        std::vector<Entry> m_entries;
+        int m_span = 0;
+    };
+
     class WorkspaceAnimation {
     public:
         WorkspaceAnimation() = default;
 
-        void start(Workspace& from, Workspace& to, int span) noexcept;
+        void start(Workspace& from, Workspace& to, int span);
         void begin_swipe(Output& output) noexcept;
-        void update_swipe(Output& output, double dx, bool natural_scroll) noexcept;
-        Workspace* end_swipe(Output& output) noexcept;
+        void update_swipe(Output& output, double dx, bool natural_scroll);
+        Workspace* end_swipe(Output& output);
         void step(Output& output) noexcept;
         void cancel() noexcept;
 
@@ -149,15 +181,13 @@ namespace frost {
         };
 
         struct Sliding {
-            Spring spring{};
-            Workspace* current = nullptr;
-            Workspace* outgoing = nullptr;
-            int outgoing_offset = 0;
+            SlideStrip strip{};
             TimePoint last_time{};
         };
 
-        static void apply_positions(Workspace* current, Workspace* secondary, int secondary_offset,
+        static void apply_positions(Workspace* anchor, std::span<const SlideStrip::Entry> entries, int span,
                                     int current_x) noexcept;
+        static void apply_strip(const SlideStrip& strip) noexcept;
 
         std::variant<Idle, Swiping, Sliding> m_state;
     };

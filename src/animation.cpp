@@ -7,6 +7,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <utility>
 
 namespace frost {
 
@@ -60,89 +61,255 @@ namespace frost {
         }
     }
 
-    void WorkspaceAnimation::apply_positions(Workspace* current, Workspace* secondary, int secondary_offset,
-                                             int current_x) noexcept {
-        if (current) {
-            current->tree()->set_position(current_x, 0);
-            current->tree()->set_enabled(true);
-        }
-        if (secondary && secondary != current) {
-            secondary->tree()->set_position(current_x + secondary_offset, 0);
-            secondary->tree()->set_enabled(true);
-        }
-        if (current) {
-            if (current->output().compositor().outputs().size() > 1) {
-                current->apply_slide_clip(current_x);
-                if (secondary && secondary != current) {
-                    secondary->apply_slide_clip(current_x + secondary_offset);
-                }
-            } else {
-                current->clear_slide_clips();
-                if (secondary && secondary != current) {
-                    secondary->clear_slide_clips();
-                }
+    namespace {
+
+        void deactivate_workspace(Workspace* ws) noexcept {
+            if (ws) {
+                ws->deactivate();
             }
-            current->output().compositor().update_popup_positions();
         }
+
+        [[nodiscard]] uint32_t max_workspace_id(const Output& output) noexcept {
+            uint32_t max_id = 9;
+            for (const auto& ws : output.workspaces()) {
+                max_id = std::max(max_id, ws->id());
+            }
+            return max_id;
+        }
+
     }
 
-    void WorkspaceAnimation::start(Workspace& from, Workspace& to, int span) noexcept {
+    void SlideStrip::reset_pair(Workspace* from, Workspace* to, int span, int outgoing_offset, double start_x,
+                                double start_v) {
+        m_span = span;
+        m_current = to;
+        m_entries.clear();
+        if (from && from != to) {
+            m_entries.push_back({.workspace = from, .offset = outgoing_offset});
+        }
+        if (to) {
+            m_entries.push_back({.workspace = to, .offset = 0});
+        }
+        m_spring.reset(start_x, start_v);
+        m_spring.set_target(0.0);
+    }
+
+    void SlideStrip::prune(Workspace* keep_a, Workspace* keep_b, EvictFn on_evict) noexcept {
+        const double val = m_spring.value();
+        const double vel = m_spring.velocity();
+        const auto span_d = static_cast<double>(m_span);
+        std::erase_if(m_entries, [&](const Entry& entry) noexcept {
+            if (!entry.workspace || entry.workspace == keep_a || entry.workspace == keep_b) {
+                return false;
+            }
+            const double screen_x = val + static_cast<double>(entry.offset);
+            const bool exited_left = (screen_x <= -span_d) && (entry.offset <= -m_span) && (vel <= 0.0);
+            const bool exited_right = (screen_x >= span_d) && (entry.offset >= m_span) && (vel >= 0.0);
+            if (!exited_left && !exited_right) {
+                return false;
+            }
+            if (on_evict) {
+                on_evict(entry.workspace);
+            }
+            return true;
+        });
+    }
+
+    void SlideStrip::transition(Workspace* from, uint32_t from_id, Workspace* to, uint32_t to_id, int span,
+                                EvictFn on_evict) {
+        if (m_span != span || m_current != from || m_entries.empty()) {
+            if (on_evict) {
+                for (const auto& entry : m_entries) {
+                    if (entry.workspace && entry.workspace != from && entry.workspace != to) {
+                        on_evict(entry.workspace);
+                    }
+                }
+            }
+            const int dir = (to_id > from_id) ? 1 : -1;
+            reset_pair(from, to, span, -dir * span, static_cast<double>(dir * span), 0.0);
+            return;
+        }
+
+        prune(from, to, on_evict);
+
+        int shift = 0;
+        const auto it = std::ranges::find_if(m_entries, [to](const Entry& entry) { return entry.workspace == to; });
+        if (it != m_entries.end()) {
+            shift = it->offset;
+        } else {
+            int min_offset = m_entries.front().offset;
+            int max_offset = m_entries.front().offset;
+            for (const auto& entry : m_entries) {
+                min_offset = std::min(min_offset, entry.offset);
+                max_offset = std::max(max_offset, entry.offset);
+            }
+            const int dir = (to_id > from_id) ? 1 : -1;
+            shift = (dir > 0) ? (max_offset + span) : (min_offset - span);
+            m_entries.push_back({.workspace = to, .offset = shift});
+        }
+
+        for (auto& entry : m_entries) {
+            entry.offset -= shift;
+        }
+
+        const double start_x = m_spring.value() + static_cast<double>(shift);
+        double start_v = m_spring.velocity();
+        const double max_speed = std::sqrt(m_spring.config().stiffness) * std::abs(start_x);
+        if (start_x > 0.0) {
+            start_v = std::max(start_v, -max_speed);
+        } else if (start_x < 0.0) {
+            start_v = std::min(start_v, max_speed);
+        }
+
+        m_current = to;
+        m_spring.reset(start_x, start_v);
+        m_spring.set_target(0.0);
+    }
+
+    void SlideStrip::advance(double dt, EvictFn on_evict) noexcept {
+        m_spring.advance(dt);
+        prune(m_current, nullptr, on_evict);
+    }
+
+    void WorkspaceAnimation::apply_positions(Workspace* anchor, std::span<const SlideStrip::Entry> entries, int span,
+                                             int current_x) noexcept {
+        if (!anchor || span <= 0) {
+            return;
+        }
+        const bool multi_output = anchor->output().compositor().outputs().size() > 1;
+        for (const auto& entry : entries) {
+            if (!entry.workspace) {
+                continue;
+            }
+            const int ws_x = current_x + entry.offset;
+            const bool visible = (ws_x > -span && ws_x < span);
+            if (!visible) {
+                entry.workspace->tree()->set_enabled(false);
+                continue;
+            }
+            entry.workspace->tree()->set_position(ws_x, 0);
+            entry.workspace->tree()->set_enabled(true);
+            if (multi_output) {
+                entry.workspace->apply_slide_clip(ws_x);
+            } else {
+                entry.workspace->clear_slide_clips();
+            }
+        }
+        anchor->output().compositor().update_popup_positions();
+    }
+
+    void WorkspaceAnimation::apply_strip(const SlideStrip& strip) noexcept {
+        apply_positions(strip.current(), strip.entries(), strip.span(), static_cast<int>(std::round(strip.value())));
+    }
+
+    void WorkspaceAnimation::start(Workspace& from, Workspace& to, int span) {
         if (&from == &to || span <= 0) {
             cancel();
             return;
         }
 
-        double start_x = 0.0;
-        double start_v = 0.0;
-        int outgoing_offset = 0;
-
-        if (const auto* s = std::get_if<Sliding>(&m_state); s && s->current == &from && s->outgoing == &to) {
-            start_x = s->spring.value() + s->outgoing_offset;
-            start_v = s->spring.velocity();
-            outgoing_offset = -s->outgoing_offset;
-        } else {
-            auto deactivate_if_other = [&](Workspace* ws) noexcept {
-                if (ws && ws != &from && ws != &to) {
-                    ws->deactivate();
-                }
-            };
-            if (const auto* s = std::get_if<Sliding>(&m_state)) {
-                deactivate_if_other(s->outgoing);
-                deactivate_if_other(s->current);
-            } else if (const auto* sw = std::get_if<Swiping>(&m_state)) {
-                deactivate_if_other(sw->target);
-                deactivate_if_other(sw->current);
+        const TimePoint now = Clock::now();
+        if (auto* s = std::get_if<Sliding>(&m_state)) {
+            const double dt =
+                step_dt(s->last_time, now, 0.1, from.output().compositor().config().animations().slowdown);
+            s->last_time = now;
+            s->strip.advance(dt, deactivate_workspace);
+            s->strip.transition(&from, from.id(), &to, to.id(), span, deactivate_workspace);
+            if (s->strip.is_settled()) {
+                cancel();
+                return;
             }
-            const int dir = (to.id() > from.id()) ? 1 : -1;
-            start_x = static_cast<double>(dir * span);
-            outgoing_offset = -dir * span;
+            from.prepare_slide();
+            to.activate();
+            apply_strip(s->strip);
+            return;
         }
 
-        Sliding next{
-            .current = &to,
-            .outgoing = &from,
-            .outgoing_offset = outgoing_offset,
-            .last_time = Clock::now(),
-        };
-        next.spring.reset(start_x, start_v);
-        next.spring.set_target(0.0);
-        m_state = next;
+        if (const auto* sw = std::get_if<Swiping>(&m_state)) {
+            if (sw->target && sw->target != &from && sw->target != &to) {
+                sw->target->deactivate();
+            }
+            if (sw->current && sw->current != &from && sw->current != &to) {
+                sw->current->deactivate();
+            }
+        }
+
+        const int dir = (to.id() > from.id()) ? 1 : -1;
+        Sliding next{.last_time = now};
+        next.strip.reset_pair(&from, &to, span, -dir * span, static_cast<double>(dir * span), 0.0);
+        m_state = std::move(next);
 
         from.prepare_slide();
         to.activate();
 
-        apply_positions(&to, &from, outgoing_offset, static_cast<int>(std::round(start_x)));
+        apply_strip(std::get<Sliding>(m_state).strip);
     }
 
     void WorkspaceAnimation::begin_swipe(Output& output) noexcept {
-        if (is_busy()) {
+        Workspace& active = output.active_workspace();
+        const int span = std::max(1, output.layout_box().width);
+
+        if (auto* s = std::get_if<Sliding>(&m_state)) {
+            const TimePoint now = Clock::now();
+            const double dt = step_dt(s->last_time, now, 0.1, output.compositor().config().animations().slowdown);
+            s->last_time = now;
+            s->strip.advance(dt, deactivate_workspace);
+
+            const double val = s->strip.value();
+            if (s->strip.span() == span && s->strip.current() == &active && std::abs(val) < static_cast<double>(span)) {
+                const uint32_t cur_id = active.id();
+                const uint32_t max_id = max_workspace_id(output);
+
+                const int expected_offset = (val < 0.0) ? span : -span;
+                const bool has_neighbor = (val < 0.0) ? (cur_id < max_id) : (val > 0.0 && cur_id > 1);
+                Workspace* neighbor = nullptr;
+                if (has_neighbor) {
+                    const uint32_t neighbor_id = (val < 0.0) ? (cur_id + 1) : (cur_id - 1);
+                    for (const auto& entry : s->strip.entries()) {
+                        if (entry.workspace && entry.workspace->id() == neighbor_id &&
+                            entry.offset == expected_offset) {
+                            neighbor = entry.workspace;
+                            break;
+                        }
+                    }
+                }
+
+                if (val == 0.0 || neighbor != nullptr) {
+                    const double velocity = s->strip.velocity();
+                    auto prev = std::exchange(m_state, Idle{});
+                    const auto& prev_slide = std::get<Sliding>(prev);
+                    for (const auto& entry : prev_slide.strip.entries()) {
+                        if (entry.workspace && entry.workspace != &active && entry.workspace != neighbor) {
+                            entry.workspace->deactivate();
+                        }
+                    }
+                    Swiping caught{
+                        .current = &active,
+                        .target = neighbor,
+                        .target_offset = neighbor ? expected_offset : 0,
+                        .progress = val / static_cast<double>(span),
+                        .velocity = velocity,
+                        .last_time = now,
+                    };
+                    m_state = caught;
+                    const std::array<SlideStrip::Entry, 2> swipe_entries{
+                        SlideStrip::Entry{.workspace = caught.current, .offset = 0},
+                        SlideStrip::Entry{.workspace = caught.target, .offset = caught.target_offset},
+                    };
+                    apply_positions(caught.current, swipe_entries, span, static_cast<int>(std::round(val)));
+                    return;
+                }
+            }
+            cancel();
+        } else if (is_busy()) {
             cancel();
         }
-        output.active_workspace().snap_animations();
-        m_state = Swiping{.current = &output.active_workspace()};
+
+        active.snap_animations();
+        m_state = Swiping{.current = &active};
     }
 
-    void WorkspaceAnimation::update_swipe(Output& output, double dx, bool natural_scroll) noexcept {
+    void WorkspaceAnimation::update_swipe(Output& output, double dx, bool natural_scroll) {
         auto* sw = std::get_if<Swiping>(&m_state);
         if (!sw || !sw->current) {
             return;
@@ -151,10 +318,7 @@ namespace frost {
         constexpr double swipe_distance = 350.0;
         const double delta = (natural_scroll ? dx : -dx) / swipe_distance;
         const uint32_t cur_id = sw->current->id();
-        uint32_t max_id = 9;
-        for (const auto& ws : output.workspaces()) {
-            max_id = std::max(max_id, ws->id());
-        }
+        const uint32_t max_id = max_workspace_id(output);
         const double min_progress = (cur_id < max_id) ? -1.0 : 0.0;
         const double max_progress = (cur_id > 1) ? 1.0 : 0.0;
         const double old_progress = sw->progress;
@@ -182,7 +346,11 @@ namespace frost {
             target->restack();
         }
         sw->target = target;
-        apply_positions(sw->current, sw->target, sw->target_offset, offset);
+        const std::array<SlideStrip::Entry, 2> swipe_entries{
+            SlideStrip::Entry{.workspace = sw->current, .offset = 0},
+            SlideStrip::Entry{.workspace = sw->target, .offset = sw->target_offset},
+        };
+        apply_positions(sw->current, swipe_entries, span, offset);
 
         const TimePoint now = Clock::now();
         if (sw->last_time) {
@@ -195,7 +363,7 @@ namespace frost {
         sw->last_time = now;
     }
 
-    Workspace* WorkspaceAnimation::end_swipe(Output& output) noexcept {
+    Workspace* WorkspaceAnimation::end_swipe(Output& output) {
         const auto* sw = std::get_if<Swiping>(&m_state);
         if (!sw || !sw->current) {
             return nullptr;
@@ -240,25 +408,19 @@ namespace frost {
             activated_target = swipe.target;
         }
 
-        Sliding slide{
-            .current = current,
-            .outgoing = outgoing,
-            .outgoing_offset = outgoing_offset,
-            .last_time = now,
-        };
-        const double max_speed = std::sqrt(slide.spring.config().stiffness) * std::abs(initial_x);
+        Sliding slide{.last_time = now};
+        const double max_speed = std::sqrt(slide.strip.config().stiffness) * std::abs(initial_x);
         const double clamped_v =
             (initial_x > 0.0) ? std::clamp(velocity, -max_speed, 0.0) : std::clamp(velocity, 0.0, max_speed);
 
-        slide.spring.reset(initial_x, clamped_v);
-        slide.spring.set_target(0.0);
-        const bool settled = slide.spring.is_settled();
-        m_state = slide;
+        slide.strip.reset_pair(outgoing, current, span, outgoing_offset, initial_x, clamped_v);
+        const bool settled = slide.strip.is_settled();
+        m_state = std::move(slide);
 
         if (!output.compositor().config().animations().enabled || settled) {
             cancel();
         } else {
-            apply_positions(current, outgoing, outgoing_offset, static_cast<int>(std::round(initial_x)));
+            apply_strip(std::get<Sliding>(m_state).strip);
             wlr_output_schedule_frame(output.raw());
         }
         return activated_target;
@@ -270,17 +432,21 @@ namespace frost {
             return;
         }
 
+        if (std::max(1, output.layout_box().width) != s->strip.span()) {
+            cancel();
+            return;
+        }
+
         const TimePoint now = Clock::now();
         const double dt = step_dt(s->last_time, now, 0.1, output.compositor().config().animations().slowdown);
         s->last_time = now;
 
-        s->spring.advance(dt);
+        s->strip.advance(dt, deactivate_workspace);
 
-        if (s->spring.is_settled()) {
+        if (s->strip.is_settled()) {
             cancel();
         } else {
-            apply_positions(s->current, s->outgoing, s->outgoing_offset,
-                            static_cast<int>(std::round(s->spring.value())));
+            apply_strip(s->strip);
             wlr_output_schedule_frame(output.raw());
         }
     }
@@ -289,21 +455,24 @@ namespace frost {
         if (std::holds_alternative<Idle>(m_state)) {
             return;
         }
-        Workspace* current = nullptr;
-        Workspace* secondary = nullptr;
-        if (const auto* s = std::get_if<Sliding>(&m_state)) {
-            current = s->current;
-            secondary = s->outgoing;
-        } else if (const auto* sw = std::get_if<Swiping>(&m_state)) {
-            current = sw->current;
-            secondary = sw->target;
-        }
-        m_state = Idle{};
-        if (secondary && secondary != current) {
-            secondary->deactivate();
-        }
-        if (current) {
-            current->activate();
+        auto prev = std::exchange(m_state, Idle{});
+        if (const auto* s = std::get_if<Sliding>(&prev)) {
+            Workspace* current = s->strip.current();
+            for (const auto& entry : s->strip.entries()) {
+                if (entry.workspace && entry.workspace != current) {
+                    entry.workspace->deactivate();
+                }
+            }
+            if (current) {
+                current->activate();
+            }
+        } else if (const auto* sw = std::get_if<Swiping>(&prev)) {
+            if (sw->target && sw->target != sw->current) {
+                sw->target->deactivate();
+            }
+            if (sw->current) {
+                sw->current->activate();
+            }
         }
     }
 

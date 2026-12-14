@@ -2,7 +2,9 @@
 
 #include <gtest/gtest.h>
 
+#include <array>
 #include <chrono>
+#include <vector>
 
 namespace frost {
 
@@ -203,6 +205,131 @@ namespace frost {
             EXPECT_EQ(anim.base_y(), 80);
             EXPECT_DOUBLE_EQ(anim.open_progress(), 1.0);
             EXPECT_FALSE(anim.snap());
+        }
+
+        [[nodiscard]] double strip_screen_x(const SlideStrip& strip, Workspace* ws) noexcept {
+            for (const auto& entry : strip.entries()) {
+                if (entry.workspace == ws) {
+                    return strip.value() + static_cast<double>(entry.offset);
+                }
+            }
+            return 0.0;
+        }
+
+        TEST(SlideStripTest, RapidForwardChainPreservesPositionsVelocityAndPrunesExited) {
+            constexpr int span = 1920;
+            std::array<int, 3> slots{};
+            auto* ws1 = reinterpret_cast<Workspace*>(&slots[0]);
+            auto* ws2 = reinterpret_cast<Workspace*>(&slots[1]);
+            auto* ws3 = reinterpret_cast<Workspace*>(&slots[2]);
+
+            static std::vector<Workspace*> evicted;
+            evicted.clear();
+            const auto record_evict = [](Workspace* ws) noexcept { evicted.push_back(ws); };
+
+            SlideStrip strip;
+            strip.reset_pair(ws1, ws2, span, -span, static_cast<double>(span), 0.0);
+            strip.advance(0.016, record_evict);
+
+            const double ws1_x_before = strip_screen_x(strip, ws1);
+            const double ws2_x_before = strip_screen_x(strip, ws2);
+            const double vel_before = strip.velocity();
+            ASSERT_LT(vel_before, 0.0);
+            ASSERT_GT(ws1_x_before, -static_cast<double>(span));
+            ASSERT_LT(ws2_x_before, static_cast<double>(span));
+
+            strip.transition(ws2, 2, ws3, 3, span, record_evict);
+
+            EXPECT_EQ(strip.current(), ws3);
+            EXPECT_EQ(strip.entries().size(), 3U);
+            EXPECT_TRUE(evicted.empty());
+            EXPECT_NEAR(strip_screen_x(strip, ws1), ws1_x_before, 1e-6);
+            EXPECT_NEAR(strip_screen_x(strip, ws2), ws2_x_before, 1e-6);
+            EXPECT_NEAR(strip_screen_x(strip, ws3), ws2_x_before + span, 1e-6);
+            EXPECT_DOUBLE_EQ(strip.velocity(), vel_before);
+
+            bool ws1_evicted_mid_slide = false;
+            for (int i = 0; i < 180 && !strip.is_settled(); ++i) {
+                strip.advance(1.0 / 60.0, record_evict);
+                EXPECT_GE(strip.value(), -1e-6);
+                if (!strip.is_settled() && evicted.size() == 1U && evicted[0] == ws1) {
+                    ws1_evicted_mid_slide = true;
+                }
+            }
+
+            EXPECT_TRUE(ws1_evicted_mid_slide);
+            EXPECT_TRUE(strip.is_settled());
+            EXPECT_DOUBLE_EQ(strip.value(), 0.0);
+            ASSERT_EQ(evicted.size(), 2U);
+            EXPECT_EQ(evicted[0], ws1);
+            EXPECT_EQ(evicted[1], ws2);
+            ASSERT_EQ(strip.entries().size(), 1U);
+            EXPECT_EQ(strip.entries()[0].workspace, ws3);
+        }
+
+        TEST(SlideStripTest, ReverseAndOppositeJumpPreservePositionsWithoutOverlap) {
+            constexpr int span = 1000;
+            std::array<int, 3> slots{};
+            auto* ws1 = reinterpret_cast<Workspace*>(&slots[0]);
+            auto* ws2 = reinterpret_cast<Workspace*>(&slots[1]);
+            auto* ws3 = reinterpret_cast<Workspace*>(&slots[2]);
+
+            SlideStrip immediate_reverse;
+            immediate_reverse.reset_pair(ws1, ws2, span, -span, static_cast<double>(span), 0.0);
+            immediate_reverse.transition(ws2, 2, ws1, 1, span);
+            EXPECT_TRUE(immediate_reverse.is_settled());
+            EXPECT_EQ(immediate_reverse.current(), ws1);
+            EXPECT_DOUBLE_EQ(immediate_reverse.value(), 0.0);
+
+            SlideStrip strip;
+            strip.reset_pair(ws2, ws3, span, -span, static_cast<double>(span), 0.0);
+            strip.advance(0.016);
+
+            const double ws2_x_before = strip_screen_x(strip, ws2);
+            const double ws3_x_before = strip_screen_x(strip, ws3);
+
+            strip.transition(ws3, 3, ws1, 1, span);
+            EXPECT_EQ(strip.current(), ws1);
+            EXPECT_EQ(strip.entries().size(), 3U);
+            EXPECT_NEAR(strip_screen_x(strip, ws2), ws2_x_before, 1e-6);
+            EXPECT_NEAR(strip_screen_x(strip, ws3), ws3_x_before, 1e-6);
+            EXPECT_NEAR(strip_screen_x(strip, ws1), ws2_x_before - span, 1e-6);
+
+            const double ws1_x_mid = strip_screen_x(strip, ws1);
+            strip.transition(ws1, 1, ws2, 2, span);
+            EXPECT_EQ(strip.current(), ws2);
+            EXPECT_NEAR(strip_screen_x(strip, ws1), ws1_x_mid, 1e-6);
+            EXPECT_NEAR(strip_screen_x(strip, ws2), ws2_x_before, 1e-6);
+            EXPECT_NEAR(strip_screen_x(strip, ws3), ws3_x_before, 1e-6);
+
+            for (int i = 0; i < 180 && !strip.is_settled(); ++i) {
+                strip.advance(1.0 / 60.0);
+            }
+            EXPECT_TRUE(strip.is_settled());
+            EXPECT_DOUBLE_EQ(strip.value(), 0.0);
+        }
+
+        TEST(SlideStripTest, SpanChangeEvictsUnrelatedEntriesAndResetsStrip) {
+            std::array<int, 3> slots{};
+            auto* ws1 = reinterpret_cast<Workspace*>(&slots[0]);
+            auto* ws2 = reinterpret_cast<Workspace*>(&slots[1]);
+            auto* ws3 = reinterpret_cast<Workspace*>(&slots[2]);
+
+            static std::vector<Workspace*> evicted;
+            evicted.clear();
+            const auto record_evict = [](Workspace* ws) noexcept { evicted.push_back(ws); };
+
+            SlideStrip strip;
+            strip.reset_pair(ws1, ws2, 1000, -1000, 1000.0, 0.0);
+            strip.advance(0.016);
+            strip.transition(ws2, 2, ws3, 3, 1920, record_evict);
+
+            EXPECT_EQ(strip.current(), ws3);
+            EXPECT_EQ(strip.span(), 1920);
+            EXPECT_DOUBLE_EQ(strip.value(), 1920.0);
+            EXPECT_EQ(strip.entries().size(), 2U);
+            ASSERT_EQ(evicted.size(), 1U);
+            EXPECT_EQ(evicted[0], ws1);
         }
 
     }
