@@ -100,12 +100,12 @@ namespace frost {
             reset_open_transform();
         }
 
+        clear_slide_clip();
         if (m_workspace) {
             m_workspace->add_closing_window(this, open_progress);
         }
         m_scene_tree->set_enabled(false);
 
-        clear_slide_clip();
         clear_layout_clip();
         snap_animation();
         m_animation.set_has_initial_position(false);
@@ -383,7 +383,7 @@ namespace frost {
             return false;
         }
         Output& out = m_workspace->output();
-        if (!out.is_enabled() || out.animation().is_busy()) {
+        if (!out.is_enabled()) {
             return false;
         }
         return m_workspace == &out.active_workspace();
@@ -1005,6 +1005,7 @@ namespace frost {
             if (m_animation.is_opening()) {
                 reset_open_transform();
             }
+            clear_slide_clip();
             if (m_workspace) {
                 if (m_animation.has_initial_position() && ws && &m_workspace->output() == &ws->output()) {
                     m_workspace->add_closing_window(this, open_progress);
@@ -1014,7 +1015,6 @@ namespace frost {
             snap_animation();
             m_workspace = ws;
             reparent_to_workspace();
-            clear_slide_clip();
         }
         if (ws && is_mapped()) {
             ws->promote(this);

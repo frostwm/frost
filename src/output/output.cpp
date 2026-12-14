@@ -104,14 +104,11 @@ namespace frost {
         }
 
         const bool was_animating = m_animation.is_active();
+        bool grab_refreshed = false;
         m_animation.step(*this);
         if (was_animating && m_compositor.has_input()) {
             auto& cursor = m_compositor.input().cursor();
-            const bool grab_refreshed = cursor.refresh_grab(this);
-            if (grab_refreshed && m_animation.is_active() && m_compositor.outputs().size() > 1 && m_active_workspace &&
-                m_active_workspace->tree() && m_active_workspace->tree()->enabled()) {
-                m_active_workspace->apply_slide_clip(m_active_workspace->tree()->x());
-            }
+            grab_refreshed = cursor.refresh_grab(this);
             if (m_animation.is_active() && m_compositor.output_at(cursor.x(), cursor.y()) == this) {
                 cursor.update_focus();
             }
@@ -123,21 +120,32 @@ namespace frost {
         bool any_window_animating = false;
         bool had_animating_window = false;
         const TimePoint now = Clock::now();
+        const bool multi_output = m_compositor.outputs().size() > 1;
+        const bool slide_busy = m_animation.is_busy();
 
-        if (!m_animation.is_busy() && m_active_workspace) {
-            for (Window* w : m_active_workspace->windows()) {
+        for (const auto& ws : m_workspaces) {
+            if (ws.get() != m_active_workspace && (!ws->tree() || !ws->tree()->enabled())) {
+                continue;
+            }
+            bool ws_stepped = (ws.get() == m_active_workspace && grab_refreshed);
+            for (Window* w : ws->windows()) {
                 if (w->is_animating()) {
                     had_animating_window = true;
+                    ws_stepped = true;
                     if (w->step_animation(now)) {
                         any_window_animating = true;
                     }
                 }
             }
-            if (m_active_workspace->has_closing_animations()) {
+            if (ws->has_closing_animations()) {
                 had_animating_window = true;
-                if (m_active_workspace->step_closing_animations(now)) {
+                ws_stepped = true;
+                if (ws->step_closing_animations(now)) {
                     any_window_animating = true;
                 }
+            }
+            if (ws_stepped && slide_busy && multi_output && ws->tree() && ws->tree()->enabled()) {
+                ws->apply_slide_clip(ws->tree()->x());
             }
         }
 

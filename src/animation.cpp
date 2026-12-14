@@ -305,7 +305,6 @@ namespace frost {
             cancel();
         }
 
-        active.snap_animations();
         m_state = Swiping{.current = &active};
     }
 

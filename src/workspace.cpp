@@ -14,6 +14,22 @@
 
 namespace frost {
 
+    namespace {
+
+        void apply_closing_slide_clip(scene::Tree* tree, const wlr_box& out_box, int offset_x) noexcept {
+            if (!tree) {
+                return;
+            }
+            tree->set_clip(wlr_box{
+                .x = out_box.x - (offset_x + tree->x()),
+                .y = out_box.y - tree->y(),
+                .width = out_box.width,
+                .height = out_box.height,
+            });
+        }
+
+    }
+
     Workspace::Workspace(uint32_t id, Output& output, Scene& scene, wlr_ext_workspace_group_handle_v1* group)
         : m_id(id), m_output(output), m_tree(scene.windows()->create_tree()),
           m_layout(layout::create(output.compositor().config().layout(id).mode)) {
@@ -80,11 +96,11 @@ namespace frost {
         clear_slide_clips();
         m_tree->set_enabled(false);
         m_tree->set_position(0, 0);
+        snap_animations();
         prepare_slide();
     }
 
     void Workspace::prepare_slide() noexcept {
-        snap_animations();
         restack();
         if (m_handle) {
             wlr_ext_workspace_handle_v1_set_active(m_handle, false);
@@ -96,11 +112,19 @@ namespace frost {
         for (Window* w : m_windows) {
             w->set_slide_clip(out_box, offset_x);
         }
+        for (const auto& cw : m_closing_windows) {
+            apply_closing_slide_clip(cw->tree(), out_box, offset_x);
+        }
     }
 
     void Workspace::clear_slide_clips() noexcept {
         for (Window* w : m_windows) {
             w->clear_slide_clip();
+        }
+        for (const auto& cw : m_closing_windows) {
+            if (scene::Tree* tree = cw->tree()) {
+                tree->set_clip(std::nullopt);
+            }
         }
     }
 
@@ -434,7 +458,7 @@ namespace frost {
 
         const auto& comp = m_output.compositor();
         if (!comp.config().animations().enabled || comp.is_locked() || comp.is_workspace_swiping() ||
-            !m_output.is_enabled() || m_output.animation().is_busy()) {
+            !m_output.is_enabled()) {
             return;
         }
         if (!window->is_floating() &&
@@ -448,6 +472,9 @@ namespace frost {
             return;
         }
 
+        if (m_output.animation().is_busy() && m_tree && m_tree->enabled() && comp.outputs().size() > 1) {
+            apply_closing_slide_clip(closing->tree(), m_output.layout_box(), m_tree->x());
+        }
         m_closing_windows.push_back(std::move(closing));
         if (m_output.raw()) {
             wlr_output_schedule_frame(m_output.raw());
