@@ -134,8 +134,8 @@ namespace frost::render {
             return 2;
         }
 
-        [[nodiscard]] PixmanRegion clipped_draw_region(const wlr_box& box, const pixman_region32_t* clip, int fb_w,
-                                                       int fb_h) noexcept {
+        [[nodiscard]] bool prepare_draw_region(bool use_linear, const wlr_box& box, const pixman_region32_t* clip,
+                                               int fb_w, int fb_h, PixmanRegion& draw_region) noexcept {
             const int x1 = std::clamp(box.x, 0, fb_w);
             const int y1 = std::clamp(box.y, 0, fb_h);
             const int64_t right = static_cast<int64_t>(box.x) + box.width;
@@ -143,13 +143,21 @@ namespace frost::render {
             const int x2 = static_cast<int>(std::clamp(right, static_cast<int64_t>(x1), static_cast<int64_t>(fb_w)));
             const int y2 = static_cast<int>(std::clamp(bottom, static_cast<int64_t>(y1), static_cast<int64_t>(fb_h)));
             if (x2 <= x1 || y2 <= y1) {
-                return {};
+                return false;
             }
-            PixmanRegion region(x1, y1, x2 - x1, y2 - y1);
+            if (!use_linear) {
+                if (!clip) {
+                    return true;
+                }
+                pixman_box32_t bounds{.x1 = x1, .y1 = y1, .x2 = x2, .y2 = y2};
+                return pixman_region32_contains_rectangle(const_cast<pixman_region32_t*>(clip), &bounds) !=
+                       PIXMAN_REGION_OUT;
+            }
+            draw_region = PixmanRegion(x1, y1, x2 - x1, y2 - y1);
             if (clip) {
-                pixman_region32_intersect(region.get(), region.get(), const_cast<pixman_region32_t*>(clip));
+                pixman_region32_intersect(draw_region.get(), draw_region.get(), const_cast<pixman_region32_t*>(clip));
             }
-            return region;
+            return draw_region.not_empty();
         }
 
         void clear_uncovered_linear(Renderer& renderer, const PixmanRegion& dirty,
@@ -353,11 +361,8 @@ namespace frost::render {
         const bool blend =
             (options.blend_mode == WLR_RENDER_BLEND_MODE_PREMULTIPLIED) && (options.color.a < 1.0f || has_round);
         PixmanRegion draw_region;
-        if (use_linear) {
-            draw_region = clipped_draw_region(box, options.clip, width, height);
-            if (!draw_region.not_empty()) {
-                return;
-            }
+        if (!prepare_draw_region(use_linear, box, options.clip, width, height, draw_region)) {
+            return;
         }
 
         const auto& prog = renderer->shaders().rect();
@@ -398,11 +403,8 @@ namespace frost::render {
         }
 
         PixmanRegion draw_region;
-        if (use_linear) {
-            draw_region = clipped_draw_region(options.outer_box, options.clip, width, height);
-            if (!draw_region.not_empty()) {
-                return;
-            }
+        if (!prepare_draw_region(use_linear, options.outer_box, options.clip, width, height, draw_region)) {
+            return;
         }
 
         renderer->bind_fbo(use_linear ? target->linear_fbo : target->fbo);
@@ -465,19 +467,21 @@ namespace frost::render {
         }
 
         PixmanRegion draw_region;
-        if (use_linear) {
-            draw_region = clipped_draw_region(dst, options.clip, width, height);
-            if (!draw_region.not_empty()) {
-                return;
-            }
+        if (!prepare_draw_region(use_linear, dst, options.clip, width, height, draw_region)) {
+            return;
         }
 
         if (options.wait_timeline) {
             const int wait_fd = wlr_drm_syncobj_timeline_export_sync_file(options.wait_timeline, options.wait_point);
             if (wait_fd < 0) {
                 log_error("failed to export explicit sync wait fd");
-            } else if (!renderer->egl().wait_sync_fd(wait_fd)) {
+                failed = true;
+                return;
+            }
+            if (!renderer->egl().wait_sync_fd(wait_fd)) {
                 log_error("failed to insert EGL wait sync");
+                failed = true;
+                return;
             }
         }
 
@@ -555,83 +559,85 @@ namespace frost::render {
     bool Pass::submit() {
         bool ok = !failed;
 
-        if (ok && renderer && target) {
-            if (use_linear && color_transform && dirty.not_empty()) {
-                const GLuint lut_3d = renderer->color_luts().get_or_create(color_transform);
-                const auto& enc = renderer->shaders().output_encode();
-                if (lut_3d != 0 && enc.program != 0) {
-                    renderer->bind_fbo(target->fbo);
-                    renderer->set_viewport(width, height);
-                    renderer->set_blend(false);
-                    renderer->bind_vao(renderer->quad_vao());
-                    renderer->use_program(enc.program);
+        if (renderer && target) {
+            if (ok) {
+                if (use_linear && color_transform && dirty.not_empty()) {
+                    const GLuint lut_3d = renderer->color_luts().get_or_create(color_transform);
+                    const auto& enc = renderer->shaders().output_encode();
+                    if (lut_3d != 0 && enc.program != 0) {
+                        renderer->bind_fbo(target->fbo);
+                        renderer->set_viewport(width, height);
+                        renderer->set_blend(false);
+                        renderer->bind_vao(renderer->quad_vao());
+                        renderer->use_program(enc.program);
 
-                    const Mat3 proj = {2.0f, 0.0f, 0.0f, 0.0f, 2.0f, 0.0f, -1.0f, -1.0f, 1.0f};
-                    const Mat3 tex_proj = {1.0f, 0.0f, 0.0f, 0.0f, 1.0f, 0.0f, 0.0f, 0.0f, 1.0f};
-                    constexpr float dim = static_cast<float>(ColorLutCache::k_lut_dim);
-                    glUniformMatrix3fv(enc.u_proj, 1, GL_FALSE, proj.data());
-                    glUniformMatrix3fv(enc.u_tex_proj, 1, GL_FALSE, tex_proj.data());
-                    glUniform1i(enc.u_tex, 0);
-                    glUniform1i(enc.u_lut, 1);
-                    glUniform1f(enc.u_lut_scale, (dim - 1.0f) / dim);
-                    glUniform1f(enc.u_lut_offset, 0.5f / dim);
+                        const Mat3 proj = {2.0f, 0.0f, 0.0f, 0.0f, 2.0f, 0.0f, -1.0f, -1.0f, 1.0f};
+                        const Mat3 tex_proj = {1.0f, 0.0f, 0.0f, 0.0f, 1.0f, 0.0f, 0.0f, 0.0f, 1.0f};
+                        constexpr float dim = static_cast<float>(ColorLutCache::k_lut_dim);
+                        glUniformMatrix3fv(enc.u_proj, 1, GL_FALSE, proj.data());
+                        glUniformMatrix3fv(enc.u_tex_proj, 1, GL_FALSE, tex_proj.data());
+                        glUniform1i(enc.u_tex, 0);
+                        glUniform1i(enc.u_lut, 1);
+                        glUniform1f(enc.u_lut_scale, (dim - 1.0f) / dim);
+                        glUniform1f(enc.u_lut_offset, 0.5f / dim);
 
-                    glActiveTexture(GL_TEXTURE0);
-                    glBindTexture(GL_TEXTURE_2D, target->linear_tex);
-                    glActiveTexture(GL_TEXTURE1);
-                    glBindTexture(GL_TEXTURE_3D, lut_3d);
-                    draw_clipped(*renderer, dirty.get(), width, height);
-                    glBindTexture(GL_TEXTURE_3D, 0);
-                    glActiveTexture(GL_TEXTURE0);
-                    glBindTexture(GL_TEXTURE_2D, 0);
-                } else {
-                    ok = false;
-                }
-            }
-
-            renderer->bind_fbo(target->fbo);
-
-            if (ok && target->is_shm_backing) {
-                void* dst_data = nullptr;
-                uint32_t drm_fmt = 0;
-                size_t stride = 0;
-                if (wlr_buffer_begin_data_ptr_access(buffer, WLR_BUFFER_DATA_PTR_ACCESS_WRITE, &dst_data, &drm_fmt,
-                                                     &stride)) {
-                    const PixelFormat* fmt = find_pixel_format(drm_fmt);
-                    if (fmt && fmt->bytes_per_pixel > 0 && (stride % fmt->bytes_per_pixel) == 0) {
-                        while (glGetError() != GL_NO_ERROR) {
-                        }
-                        glPixelStorei(GL_PACK_ALIGNMENT, 1);
-                        glPixelStorei(GL_PACK_ROW_LENGTH, static_cast<GLint>(stride / fmt->bytes_per_pixel));
-                        glReadPixels(0, 0, width, height, fmt->gl_format, fmt->gl_type, dst_data);
-                        glPixelStorei(GL_PACK_ROW_LENGTH, 0);
-                        if (glGetError() != GL_NO_ERROR) {
-                            ok = false;
-                        }
+                        glActiveTexture(GL_TEXTURE0);
+                        glBindTexture(GL_TEXTURE_2D, target->linear_tex);
+                        glActiveTexture(GL_TEXTURE1);
+                        glBindTexture(GL_TEXTURE_3D, lut_3d);
+                        draw_clipped(*renderer, dirty.get(), width, height);
+                        glBindTexture(GL_TEXTURE_3D, 0);
+                        glActiveTexture(GL_TEXTURE0);
+                        glBindTexture(GL_TEXTURE_2D, 0);
                     } else {
                         ok = false;
                     }
-                    wlr_buffer_end_data_ptr_access(buffer);
-                } else {
-                    ok = false;
                 }
-            }
 
-            if (ok && signal_timeline) {
-                const int sync_fd = renderer->egl().create_sync_fd();
-                if (sync_fd >= 0) {
-                    if (!wlr_drm_syncobj_timeline_import_sync_file(signal_timeline, signal_point, sync_fd)) {
-                        ok = false;
-                    }
-                    close(sync_fd);
-                } else {
-                    glFinish();
-                    if (!wlr_drm_syncobj_timeline_signal(signal_timeline, signal_point)) {
+                renderer->bind_fbo(target->fbo);
+
+                if (ok && target->is_shm_backing) {
+                    void* dst_data = nullptr;
+                    uint32_t drm_fmt = 0;
+                    size_t stride = 0;
+                    if (wlr_buffer_begin_data_ptr_access(buffer, WLR_BUFFER_DATA_PTR_ACCESS_WRITE, &dst_data, &drm_fmt,
+                                                         &stride)) {
+                        const PixelFormat* fmt = find_pixel_format(drm_fmt);
+                        if (fmt && fmt->bytes_per_pixel > 0 && (stride % fmt->bytes_per_pixel) == 0) {
+                            while (glGetError() != GL_NO_ERROR) {
+                            }
+                            glPixelStorei(GL_PACK_ALIGNMENT, 1);
+                            glPixelStorei(GL_PACK_ROW_LENGTH, static_cast<GLint>(stride / fmt->bytes_per_pixel));
+                            glReadPixels(0, 0, width, height, fmt->gl_format, fmt->gl_type, dst_data);
+                            glPixelStorei(GL_PACK_ROW_LENGTH, 0);
+                            if (glGetError() != GL_NO_ERROR) {
+                                ok = false;
+                            }
+                        } else {
+                            ok = false;
+                        }
+                        wlr_buffer_end_data_ptr_access(buffer);
+                    } else {
                         ok = false;
                     }
                 }
-            } else {
-                glFlush();
+
+                if (ok && signal_timeline) {
+                    const int sync_fd = renderer->egl().create_sync_fd();
+                    if (sync_fd >= 0) {
+                        if (!wlr_drm_syncobj_timeline_import_sync_file(signal_timeline, signal_point, sync_fd)) {
+                            ok = false;
+                        }
+                        close(sync_fd);
+                    } else {
+                        glFinish();
+                        if (!wlr_drm_syncobj_timeline_signal(signal_timeline, signal_point)) {
+                            ok = false;
+                        }
+                    }
+                } else {
+                    glFlush();
+                }
             }
 
             renderer->bind_fbo(0);

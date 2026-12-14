@@ -4,6 +4,7 @@
 #include "frost/render/formats.hpp"
 #include "frost/render/renderer.hpp"
 #include "frost/render/shader.hpp"
+#include "frost/util.hpp"
 
 #include <drm_fourcc.h>
 #include <gtest/gtest.h>
@@ -14,6 +15,7 @@
 #include <memory>
 #include <optional>
 #include <type_traits>
+#include <utility>
 #include <vector>
 
 namespace frost::render {
@@ -24,7 +26,68 @@ namespace frost::render {
             void operator()(wlr_color_transform* t) const noexcept { wlr_color_transform_unref(t); }
         };
 
+        struct RendererDeleter {
+            void operator()(wlr_renderer* r) const noexcept { wlr_renderer_destroy(r); }
+        };
+
+        struct BufferDeleter {
+            void operator()(wlr_buffer* b) const noexcept { wlr_buffer_drop(b); }
+        };
+
+        struct TextureDeleter {
+            void operator()(wlr_texture* t) const noexcept { wlr_texture_destroy(t); }
+        };
+
         using UniqueColorTransform = std::unique_ptr<wlr_color_transform, ColorTransformDeleter>;
+        using UniqueRenderer = std::unique_ptr<wlr_renderer, RendererDeleter>;
+        using UniqueBuffer = std::unique_ptr<wlr_buffer, BufferDeleter>;
+        using UniqueTexture = std::unique_ptr<wlr_texture, TextureDeleter>;
+
+        struct TestShmBuffer {
+            static constexpr int k_width = 8;
+            static constexpr int k_height = 4;
+            static constexpr size_t k_stride = static_cast<size_t>(k_width) * 4U;
+
+            wlr_buffer base{};
+            std::array<uint8_t, k_stride* static_cast<size_t>(k_height)> pixels{};
+
+            static void impl_destroy(wlr_buffer* wlr_buf) {
+                auto* self = reinterpret_cast<TestShmBuffer*>(wlr_buf);
+                wlr_buffer_finish(&self->base);
+                delete self;
+            }
+
+            static bool impl_begin_data_ptr(wlr_buffer* wlr_buf, uint32_t /*flags*/, void** data, uint32_t* format,
+                                            size_t* stride_out) {
+                auto* self = reinterpret_cast<TestShmBuffer*>(wlr_buf);
+                *data = self->pixels.data();
+                *format = DRM_FORMAT_ABGR8888;
+                *stride_out = k_stride;
+                return true;
+            }
+
+            static void impl_end_data_ptr(wlr_buffer* /*wlr_buf*/) {}
+
+            [[nodiscard]] std::array<uint8_t, 4> pixel_at(int x, int y) const noexcept {
+                const size_t off = (static_cast<size_t>(y) * k_stride) + (static_cast<size_t>(x) * 4U);
+                return {pixels[off], pixels[off + 1U], pixels[off + 2U], pixels[off + 3U]};
+            }
+        };
+        static_assert(std::is_standard_layout_v<TestShmBuffer>);
+
+        constexpr wlr_buffer_impl k_test_shm_buf_impl = {
+            .destroy = &TestShmBuffer::impl_destroy,
+            .get_dmabuf = nullptr,
+            .get_shm = nullptr,
+            .begin_data_ptr_access = &TestShmBuffer::impl_begin_data_ptr,
+            .end_data_ptr_access = &TestShmBuffer::impl_end_data_ptr,
+        };
+
+        [[nodiscard]] std::pair<UniqueBuffer, TestShmBuffer*> make_test_shm_buffer() {
+            auto* raw = new TestShmBuffer();
+            wlr_buffer_init(&raw->base, &k_test_shm_buf_impl, TestShmBuffer::k_width, TestShmBuffer::k_height);
+            return {UniqueBuffer(&raw->base), raw};
+        }
 
         UniqueColorTransform make_scale_transform(float scale) {
             const std::array<float, 9> matrix{scale, 0.0f, 0.0f, 0.0f, scale, 0.0f, 0.0f, 0.0f, scale};
@@ -368,55 +431,12 @@ namespace frost::render {
         TEST(PassTest, LinearPassDefersClearsWithoutLeakingPriorFramePixels) {
             const test::ScopedEnv force_sw("WLR_RENDERER_FORCE_SOFTWARE", "1");
 
-            struct RendererDeleter {
-                void operator()(wlr_renderer* r) const noexcept { wlr_renderer_destroy(r); }
-            };
-            const std::unique_ptr<wlr_renderer, RendererDeleter> renderer(Renderer::create(nullptr));
+            const UniqueRenderer renderer(Renderer::create(nullptr));
             ASSERT_NE(renderer, nullptr);
             ASSERT_TRUE(renderer->features.output_color_transform);
 
-            constexpr int width = 8;
-            constexpr int height = 4;
-            constexpr size_t stride = static_cast<size_t>(width) * 4U;
-
-            struct TestShmBuffer {
-                wlr_buffer base{};
-                std::array<uint8_t, stride* static_cast<size_t>(height)> pixels{};
-
-                static void impl_destroy(wlr_buffer* wlr_buf) {
-                    auto* self = reinterpret_cast<TestShmBuffer*>(wlr_buf);
-                    wlr_buffer_finish(&self->base);
-                    delete self;
-                }
-
-                static bool impl_begin_data_ptr(wlr_buffer* wlr_buf, uint32_t /*flags*/, void** data, uint32_t* format,
-                                                size_t* stride_out) {
-                    auto* self = reinterpret_cast<TestShmBuffer*>(wlr_buf);
-                    *data = self->pixels.data();
-                    *format = DRM_FORMAT_ABGR8888;
-                    *stride_out = stride;
-                    return true;
-                }
-
-                static void impl_end_data_ptr(wlr_buffer* /*wlr_buf*/) {}
-            };
-            static_assert(std::is_standard_layout_v<TestShmBuffer>);
-
-            static constexpr wlr_buffer_impl k_buf_impl = {
-                .destroy = &TestShmBuffer::impl_destroy,
-                .get_dmabuf = nullptr,
-                .get_shm = nullptr,
-                .begin_data_ptr_access = &TestShmBuffer::impl_begin_data_ptr,
-                .end_data_ptr_access = &TestShmBuffer::impl_end_data_ptr,
-            };
-
-            auto* raw_buf = new TestShmBuffer();
-            wlr_buffer_init(&raw_buf->base, &k_buf_impl, width, height);
-
-            struct BufferDeleter {
-                void operator()(wlr_buffer* b) const noexcept { wlr_buffer_drop(b); }
-            };
-            const std::unique_ptr<wlr_buffer, BufferDeleter> buf(&raw_buf->base);
+            constexpr int height = TestShmBuffer::k_height;
+            const auto [buf, raw_buf] = make_test_shm_buffer();
 
             const UniqueColorTransform identity = make_scale_transform(1.0f);
             ASSERT_NE(identity, nullptr);
@@ -427,15 +447,7 @@ namespace frost::render {
                 .signal_point = 0,
             };
 
-            const auto pixel_at = [&](int x, int y) {
-                const size_t off = (static_cast<size_t>(y) * stride) + (static_cast<size_t>(x) * 4U);
-                return std::array<uint8_t, 4>{
-                    raw_buf->pixels[off],
-                    raw_buf->pixels[off + 1U],
-                    raw_buf->pixels[off + 2U],
-                    raw_buf->pixels[off + 3U],
-                };
-            };
+            const auto pixel_at = [&](int x, int y) { return raw_buf->pixel_at(x, y); };
 
             const wlr_render_rect_options left_red{
                 .box = {.x = 0, .y = 0, .width = 4, .height = height},
@@ -500,6 +512,117 @@ namespace frost::render {
             EXPECT_NEAR(blended_over_red[2], 128, 2);
             EXPECT_EQ(blended_over_red[3], 255U);
             EXPECT_EQ(pixel_at(6, 1), (std::array<uint8_t, 4>{0, 255, 0, 255}));
+        }
+
+        TEST(PassTest, ExplicitSyncWaitSkipsEmptyClipAndFailsPassOnError) {
+            const test::ScopedEnv force_sw("WLR_RENDERER_FORCE_SOFTWARE", "1");
+
+            const UniqueRenderer renderer(Renderer::create(nullptr));
+            ASSERT_NE(renderer, nullptr);
+
+            constexpr int width = TestShmBuffer::k_width;
+            constexpr int height = TestShmBuffer::k_height;
+            const auto [buf, raw_buf] = make_test_shm_buffer();
+
+            const std::array<uint8_t, 4> green_px{0, 255, 0, 255};
+            const UniqueTexture green_tex(
+                wlr_texture_from_pixels(renderer.get(), DRM_FORMAT_ABGR8888, 4, 1, 1, green_px.data()));
+            ASSERT_NE(green_tex, nullptr);
+
+            wlr_drm_syncobj_timeline invalid_timeline{};
+            invalid_timeline.drm_fd = -1;
+
+            const wlr_render_rect_options full_red{
+                .box = {.x = 0, .y = 0, .width = width, .height = height},
+                .color = {.r = 1.0f, .g = 0.0f, .b = 0.0f, .a = 1.0f},
+                .clip = nullptr,
+                .blend_mode = WLR_RENDER_BLEND_MODE_NONE,
+            };
+
+            const wlr_render_texture_options base_tex_opts{
+                .texture = green_tex.get(),
+                .src_box = {},
+                .dst_box = {.x = 0, .y = 0, .width = width, .height = height},
+                .alpha = nullptr,
+                .clip = nullptr,
+                .transform = WL_OUTPUT_TRANSFORM_NORMAL,
+                .filter_mode = WLR_SCALE_FILTER_BILINEAR,
+                .blend_mode = WLR_RENDER_BLEND_MODE_NONE,
+                .transfer_function = WLR_COLOR_TRANSFER_FUNCTION_GAMMA22,
+                .primaries = nullptr,
+                .color_encoding = WLR_COLOR_ENCODING_NONE,
+                .color_range = WLR_COLOR_RANGE_NONE,
+                .luminance_multiplier = nullptr,
+                .wait_timeline = &invalid_timeline,
+                .wait_point = 1,
+            };
+
+            {
+                wlr_render_pass* pass = wlr_renderer_begin_buffer_pass(renderer.get(), buf.get(), nullptr);
+                ASSERT_NE(pass, nullptr);
+                wlr_render_pass_add_rect(pass, &full_red);
+                ASSERT_TRUE(wlr_render_pass_submit(pass));
+            }
+            EXPECT_EQ(raw_buf->pixel_at(2, 2), (std::array<uint8_t, 4>{255, 0, 0, 255}));
+
+            {
+                const PixmanRegion empty_clip;
+                const PixmanRegion disjoint_clip(4, 0, 4, height);
+
+                wlr_render_pass* pass = wlr_renderer_begin_buffer_pass(renderer.get(), buf.get(), nullptr);
+                ASSERT_NE(pass, nullptr);
+
+                wlr_render_texture_options empty_opts = base_tex_opts;
+                empty_opts.dst_box = {.x = 0, .y = 0, .width = 4, .height = height};
+                empty_opts.clip = empty_clip.get();
+                wlr_render_pass_add_texture(pass, &empty_opts);
+
+                wlr_render_texture_options disjoint_opts = empty_opts;
+                disjoint_opts.clip = disjoint_clip.get();
+                wlr_render_pass_add_texture(pass, &disjoint_opts);
+
+                wlr_render_texture_options offscreen_opts = empty_opts;
+                offscreen_opts.dst_box = {.x = width, .y = 0, .width = 4, .height = height};
+                offscreen_opts.clip = nullptr;
+                wlr_render_pass_add_texture(pass, &offscreen_opts);
+
+                EXPECT_TRUE(wlr_render_pass_submit(pass));
+            }
+            EXPECT_EQ(raw_buf->pixel_at(2, 2), (std::array<uint8_t, 4>{255, 0, 0, 255}));
+            EXPECT_EQ(raw_buf->pixel_at(6, 2), (std::array<uint8_t, 4>{255, 0, 0, 255}));
+
+            {
+                wlr_render_pass* pass = wlr_renderer_begin_buffer_pass(renderer.get(), buf.get(), nullptr);
+                ASSERT_NE(pass, nullptr);
+
+                const wlr_render_rect_options left_blue{
+                    .box = {.x = 0, .y = 0, .width = 4, .height = height},
+                    .color = {.r = 0.0f, .g = 0.0f, .b = 1.0f, .a = 1.0f},
+                    .clip = nullptr,
+                    .blend_mode = WLR_RENDER_BLEND_MODE_NONE,
+                };
+                wlr_render_pass_add_rect(pass, &left_blue);
+
+                wlr_render_pass_add_texture(pass, &base_tex_opts);
+
+                wlr_render_texture_options followup_opts = base_tex_opts;
+                followup_opts.wait_timeline = nullptr;
+                followup_opts.wait_point = 0;
+                wlr_render_pass_add_texture(pass, &followup_opts);
+
+                EXPECT_FALSE(wlr_render_pass_submit(pass));
+            }
+            EXPECT_EQ(Renderer::from_wlr(renderer.get())->gl_state().fbo, 0U);
+            EXPECT_EQ(raw_buf->pixel_at(2, 2), (std::array<uint8_t, 4>{255, 0, 0, 255}));
+            EXPECT_EQ(raw_buf->pixel_at(6, 2), (std::array<uint8_t, 4>{255, 0, 0, 255}));
+
+            {
+                wlr_render_pass* pass = wlr_renderer_begin_buffer_pass(renderer.get(), buf.get(), nullptr);
+                ASSERT_NE(pass, nullptr);
+                EXPECT_TRUE(wlr_render_pass_submit(pass));
+            }
+            EXPECT_EQ(raw_buf->pixel_at(2, 2), (std::array<uint8_t, 4>{0, 0, 255, 255}));
+            EXPECT_EQ(raw_buf->pixel_at(6, 2), (std::array<uint8_t, 4>{255, 0, 0, 255}));
         }
 
         TEST_F(ColorLutCacheTest, CachesTransformsAndClearsCleanly) {
