@@ -57,6 +57,12 @@ namespace frost::scene {
                    std::abs(a.power - b.power) < 1e-3f && a.border_overlap == b.border_overlap;
         }
 
+        void bump_scene_generation(Scene* scene) noexcept {
+            if (scene) {
+                scene->bump_generation();
+            }
+        }
+
     }
 
     void Node::Bounds::include(int x, int y, int w, int h) noexcept {
@@ -82,6 +88,7 @@ namespace frost::scene {
         if (m_parent) {
             m_parent->m_children.push_back(this);
         }
+        bump_scene_generation(m_scene);
     }
 
     Node::~Node() {
@@ -93,6 +100,7 @@ namespace frost::scene {
             return;
         }
         m_destroy_emitted = true;
+        bump_scene_generation(m_scene);
         detach_from_parent();
         wl_signal_emit_mutable(&m_destroy_signal, nullptr);
     }
@@ -164,6 +172,7 @@ namespace frost::scene {
         }
         m_x = x;
         m_y = y;
+        bump_scene_generation(m_scene);
         if (m_enabled) {
             damage();
         }
@@ -177,6 +186,7 @@ namespace frost::scene {
             damage();
         }
         m_enabled = enabled;
+        bump_scene_generation(m_scene);
         if (m_enabled) {
             damage();
         }
@@ -194,12 +204,17 @@ namespace frost::scene {
         if (m_enabled) {
             damage();
         }
+        Scene* prev_scene = m_scene;
         detach_from_parent();
         m_parent = new_parent;
         if (m_scene != new_parent->m_scene) {
             propagate_scene(new_parent->m_scene);
         }
         m_parent->m_children.push_back(this);
+        bump_scene_generation(prev_scene);
+        if (m_scene != prev_scene) {
+            bump_scene_generation(m_scene);
+        }
         if (m_enabled) {
             damage();
         }
@@ -215,6 +230,7 @@ namespace frost::scene {
             return;
         }
         std::rotate(it, std::next(it), siblings.end());
+        bump_scene_generation(m_scene);
         if (m_enabled) {
             damage();
         }
@@ -235,6 +251,7 @@ namespace frost::scene {
         siblings.erase(cur_it);
         auto sib_it = std::ranges::find(siblings, sibling);
         siblings.insert(sib_it, this);
+        bump_scene_generation(m_scene);
         if (m_enabled) {
             damage();
         }
@@ -264,6 +281,7 @@ namespace frost::scene {
             return;
         }
         m_clip = clip;
+        bump_scene_generation(m_scene);
         if (m_enabled) {
             damage();
         }
@@ -280,6 +298,7 @@ namespace frost::scene {
             return;
         }
         m_round_clip = normalized;
+        bump_scene_generation(m_scene);
         if (m_enabled) {
             damage();
         }
@@ -438,6 +457,7 @@ namespace frost::scene {
         }
         m_width = w;
         m_height = h;
+        bump_scene_generation(m_scene);
         if (m_enabled) {
             damage();
         }
@@ -448,6 +468,7 @@ namespace frost::scene {
             return;
         }
         m_color = color;
+        bump_scene_generation(m_scene);
         if (m_enabled) {
             damage();
         }
@@ -461,6 +482,7 @@ namespace frost::scene {
             damage();
         }
         m_clip = clip;
+        bump_scene_generation(m_scene);
         if (m_enabled) {
             damage();
         }
@@ -673,11 +695,22 @@ namespace frost::scene {
         return const_cast<Buffer*>(this);
     }
 
+    void Buffer::set_surface(wlr_surface* surface) noexcept {
+        if (m_surface == surface) {
+            return;
+        }
+        m_surface = surface;
+        bump_scene_generation(m_scene);
+    }
+
     void Buffer::clear_surface(bool send_leave) noexcept {
         if (send_leave && m_surface) {
             for (const auto& entry : m_entered_outputs) {
                 wlr_surface_send_leave(m_surface, entry.output);
             }
+        }
+        if (m_surface || m_primary_output || !m_entered_outputs.empty()) {
+            bump_scene_generation(m_scene);
         }
         m_entered_outputs.clear();
         m_primary_output = nullptr;
@@ -708,6 +741,7 @@ namespace frost::scene {
         if (prev) {
             wlr_buffer_unlock(prev);
         }
+        bump_scene_generation(m_scene);
 
         const int new_w = effective_width();
         const int new_h = effective_height();
@@ -785,6 +819,7 @@ namespace frost::scene {
         }
         m_dst_width = w;
         m_dst_height = h;
+        bump_scene_generation(m_scene);
         if (m_enabled) {
             damage();
         }
@@ -798,6 +833,7 @@ namespace frost::scene {
             damage();
         }
         m_transform = tr;
+        bump_scene_generation(m_scene);
         if (m_enabled) {
             damage();
         }
@@ -818,6 +854,7 @@ namespace frost::scene {
             return;
         }
         m_opacity = opacity;
+        bump_scene_generation(m_scene);
         if (m_enabled) {
             damage();
         }
@@ -923,6 +960,9 @@ namespace frost::scene {
         wlr_output* prev_primary = m_primary_output;
         m_primary_output = nullptr;
         if (m_entered_outputs.empty()) {
+            if (prev_primary != nullptr) {
+                bump_scene_generation(m_scene);
+            }
             return;
         }
 
@@ -934,6 +974,9 @@ namespace frost::scene {
                 best_area = entry.overlap_area;
                 m_primary_output = entry.output;
             }
+        }
+        if (m_primary_output != prev_primary) {
+            bump_scene_generation(m_scene);
         }
 
         if (!m_surface || !m_primary_output) {

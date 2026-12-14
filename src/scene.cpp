@@ -150,6 +150,7 @@ namespace frost {
     }
 
     void Scene::on_layout_change() {
+        bump_generation();
         damage_all_outputs();
     }
 

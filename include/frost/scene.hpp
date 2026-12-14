@@ -57,6 +57,8 @@ namespace frost {
         void add_to_output_layout(wlr_output_layout_output* layout_output, scene::SceneOutput* scene_output) noexcept;
         void damage_box(const wlr_box& box) noexcept;
         void damage_all_outputs() noexcept;
+        [[nodiscard]] uint64_t generation() const noexcept { return m_generation; }
+        void bump_generation() noexcept { ++m_generation; }
 
         [[nodiscard]] wlr_surface* surface_at(double lx, double ly, double* sx, double* sy) const;
         [[nodiscard]] Window* window_at(double lx, double ly, wlr_surface** surface, double* sx, double* sy) const;
@@ -87,6 +89,7 @@ namespace frost {
         scene::Tree* m_scene_ui = nullptr;
 
         std::vector<scene::SceneOutput*> m_outputs;
+        uint64_t m_generation = 0;
         ListenerGroup m_listeners;
     };
 

@@ -37,7 +37,52 @@ namespace frost::scene {
         PixmanRegion visible_damage;
     };
 
+    struct SceneOutputScratch {
+        struct ZeroOpacityBuffer {
+            const Buffer* buffer = nullptr;
+            wlr_box vis_phys{};
+            size_t item_index = 0;
+        };
+
+        struct FrameDoneEntry {
+            const Buffer* buffer = nullptr;
+            int origin_x = 0;
+            int origin_y = 0;
+            wlr_box vis{};
+            bool opaque_rect = false;
+            std::optional<RoundClip> round_clip;
+        };
+
+        std::vector<RenderItem> render_items;
+        std::vector<ZeroOpacityBuffer> zero_opacity_buffers;
+        std::vector<FrameDoneEntry> frame_done_entries;
+        std::vector<wlr_surface*> frame_done_surfaces;
+    };
+
     namespace {
+
+        [[nodiscard]] bool box_overlaps_region(const PixmanRegion& region, const wlr_box& box) noexcept {
+            if (box.width <= 0 || box.height <= 0) {
+                return false;
+            }
+            const pixman_box32_t pbox{
+                .x1 = box.x,
+                .y1 = box.y,
+                .x2 = box.x + box.width,
+                .y2 = box.y + box.height,
+            };
+            return pixman_region32_contains_rectangle(region.get(), &pbox) != PIXMAN_REGION_OUT;
+        }
+
+        [[nodiscard]] wlr_surface* primary_surface_for_output(const Buffer* buffer, const wlr_output* output) noexcept {
+            if (!buffer || !buffer->surface()) {
+                return nullptr;
+            }
+            if (buffer->primary_output() && buffer->primary_output() != output) {
+                return nullptr;
+            }
+            return buffer->surface();
+        }
 
         [[nodiscard]] wlr_box scale_box_outward(const wlr_box& box, float scale) noexcept {
             const int x1 = static_cast<int>(std::floor(static_cast<double>(box.x) * scale));
@@ -285,7 +330,8 @@ namespace frost::scene {
         }
 
         void collect_items(const Tree* tree, const wlr_box& out_box, wlr_output* wlr_out, int eff_px_w, int eff_px_h,
-                           std::vector<RenderItem>& out_items) {
+                           const wlr_box& out_phys_box, std::vector<RenderItem>& out_items,
+                           std::vector<SceneOutputScratch::ZeroOpacityBuffer>& zero_opacity) {
             const float scale = wlr_out->scale;
             const wl_output_transform transform = wlr_out->transform;
 
@@ -296,7 +342,7 @@ namespace frost::scene {
                     .width = vis.width,
                     .height = vis.height,
                 };
-                RenderItem item;
+                RenderItem& item = out_items.emplace_back();
                 item.kind = RenderItem::Kind::Rect;
                 item.rect = r;
                 item.dst_box = logical_to_phys_box(local, scale, transform, eff_px_w, eff_px_h);
@@ -315,7 +361,6 @@ namespace frost::scene {
                         item.fully_opaque = false;
                     }
                 }
-                out_items.push_back(std::move(item));
             };
 
             auto on_border = [&](const Border* b, const wlr_box& full_lbox, const wlr_box& vis) {
@@ -332,7 +377,7 @@ namespace frost::scene {
                     .width = std::max(0, full_local.width - (2 * bw)),
                     .height = std::max(0, full_local.height - (2 * bw)),
                 };
-                RenderItem item;
+                RenderItem& item = out_items.emplace_back();
                 item.kind = RenderItem::Kind::Border;
                 item.border = b;
                 item.dst_box = logical_to_phys_box(full_local, scale, transform, eff_px_w, eff_px_h);
@@ -353,12 +398,27 @@ namespace frost::scene {
                     item.clip_phys = logical_to_phys_box(vis_local, scale, transform, eff_px_w, eff_px_h);
                     item.clipped = true;
                 }
-                out_items.push_back(std::move(item));
             };
 
             auto on_buffer = [&](Buffer* b, const wlr_box& full_lbox, const wlr_box& vis, bool clipped,
                                  const std::optional<RoundClip>& eff_round) {
                 if (b->opacity() <= 0.0f) {
+                    if (b->surface()) {
+                        const wlr_box vis_local{
+                            .x = vis.x - out_box.x,
+                            .y = vis.y - out_box.y,
+                            .width = vis.width,
+                            .height = vis.height,
+                        };
+                        wlr_box vis_phys = logical_to_phys_box(vis_local, scale, transform, eff_px_w, eff_px_h);
+                        if (wlr_box_intersection(&vis_phys, &vis_phys, &out_phys_box)) {
+                            zero_opacity.push_back({
+                                .buffer = b,
+                                .vis_phys = vis_phys,
+                                .item_index = out_items.size(),
+                            });
+                        }
+                    }
                     return;
                 }
 
@@ -368,7 +428,7 @@ namespace frost::scene {
                     .width = full_lbox.width,
                     .height = full_lbox.height,
                 };
-                RenderItem item;
+                RenderItem& item = out_items.emplace_back();
                 item.kind = RenderItem::Kind::Buffer;
                 item.buffer = b;
                 item.dst_box = logical_to_phys_box(full_local, scale, transform, eff_px_w, eff_px_h);
@@ -412,57 +472,87 @@ namespace frost::scene {
                                             region_covers_box(item.opaque_phys.get(), item.dst_box);
                     }
                 }
-
-                out_items.push_back(std::move(item));
             };
 
             walk_visible_nodes(tree, 0, 0, std::nullopt, std::nullopt, out_box, wlr_out, on_rect, on_border, on_buffer);
         }
 
-        [[nodiscard]] PixmanRegion compute_visible_damage(std::span<RenderItem> items,
-                                                          PixmanRegion& frame_damage) noexcept {
+        [[nodiscard]] PixmanRegion compute_visible_damage_and_frame_done(
+            std::span<RenderItem> items, std::span<const SceneOutputScratch::ZeroOpacityBuffer> zero_opacity,
+            PixmanRegion& frame_damage, const wlr_box& out_phys_box, const wlr_output* output,
+            std::vector<wlr_surface*>& frame_done_surfaces) {
             PixmanRegion remaining;
             pixman_region32_copy(remaining.get(), frame_damage.get());
+            PixmanRegion unoccluded(out_phys_box);
+            size_t zero_idx = zero_opacity.size();
 
-            for (auto it = items.rbegin(); it != items.rend(); ++it) {
-                if (!remaining.not_empty()) {
+            auto collect_zero_opacity_at = [&](size_t pos) {
+                while (zero_idx > 0 && zero_opacity[zero_idx - 1].item_index == pos) {
+                    --zero_idx;
+                    if (!unoccluded.not_empty()) {
+                        continue;
+                    }
+                    const auto& z = zero_opacity[zero_idx];
+                    if (wlr_surface* surf = primary_surface_for_output(z.buffer, output);
+                        surf && box_overlaps_region(unoccluded, z.vis_phys)) {
+                        frame_done_surfaces.push_back(surf);
+                    }
+                }
+            };
+
+            collect_zero_opacity_at(items.size());
+
+            for (size_t i = items.size(); i-- > 0;) {
+                const bool need_damage = remaining.not_empty();
+                const bool need_frame_done = unoccluded.not_empty();
+                if (!need_damage && !need_frame_done) {
                     break;
                 }
-                if (it->kind == RenderItem::Kind::Buffer && !it->texture) {
-                    continue;
-                }
-                const wlr_box& clip_box = it->clip_phys ? *it->clip_phys : it->dst_box;
-                if (clip_box.width <= 0 || clip_box.height <= 0) {
-                    continue;
-                }
-                PixmanRegion item_bounds(clip_box);
-                if (it->kind == RenderItem::Kind::Border && it->inner_box.width > 2 && it->inner_box.height > 2) {
-                    PixmanRegion hollow(it->inner_box.x + 1, it->inner_box.y + 1, it->inner_box.width - 2,
-                                        it->inner_box.height - 2);
-                    if (it->inner_radius > 0.0f) {
-                        subtract_rounded_corners(hollow.get(), it->inner_box, it->inner_radius);
-                    }
-                    pixman_region32_subtract(item_bounds.get(), item_bounds.get(), hollow.get());
-                }
-                pixman_region32_intersect(it->visible_damage.get(), remaining.get(), item_bounds.get());
 
-                if (it->has_opaque && it->opaque_phys.not_empty()) {
-                    pixman_region32_subtract(remaining.get(), remaining.get(), it->opaque_phys.get());
+                auto& item = items[i];
+                const wlr_box& clip_box = item.clip_phys ? *item.clip_phys : item.dst_box;
+
+                if (need_frame_done && item.kind == RenderItem::Kind::Buffer) {
+                    if (wlr_surface* surf = primary_surface_for_output(item.buffer, output)) {
+                        wlr_box vis_phys{};
+                        if (wlr_box_intersection(&vis_phys, &clip_box, &out_phys_box) &&
+                            box_overlaps_region(unoccluded, vis_phys)) {
+                            frame_done_surfaces.push_back(surf);
+                        }
+                    }
                 }
+
+                if (need_damage && (item.kind != RenderItem::Kind::Buffer || item.texture) && clip_box.width > 0 &&
+                    clip_box.height > 0) {
+                    PixmanRegion item_bounds(clip_box);
+                    if (item.kind == RenderItem::Kind::Border && item.inner_box.width > 2 &&
+                        item.inner_box.height > 2) {
+                        PixmanRegion hollow(item.inner_box.x + 1, item.inner_box.y + 1, item.inner_box.width - 2,
+                                            item.inner_box.height - 2);
+                        if (item.inner_radius > 0.0f) {
+                            subtract_rounded_corners(hollow.get(), item.inner_box, item.inner_radius);
+                        }
+                        pixman_region32_subtract(item_bounds.get(), item_bounds.get(), hollow.get());
+                    }
+                    pixman_region32_intersect(item.visible_damage.get(), remaining.get(), item_bounds.get());
+                }
+
+                if (item.has_opaque && item.opaque_phys.not_empty()) {
+                    if (need_damage) {
+                        pixman_region32_subtract(remaining.get(), remaining.get(), item.opaque_phys.get());
+                    }
+                    if (need_frame_done) {
+                        pixman_region32_subtract(unoccluded.get(), unoccluded.get(), item.opaque_phys.get());
+                    }
+                }
+
+                collect_zero_opacity_at(i);
             }
             return remaining;
         }
 
-        struct FrameDoneEntry {
-            const Buffer* buffer = nullptr;
-            int origin_x = 0;
-            int origin_y = 0;
-            wlr_box vis{};
-            bool opaque_rect = false;
-            std::optional<RoundClip> round_clip;
-        };
-
-        void collect_frame_done_entries(const Tree* tree, const wlr_box& out_box, std::vector<FrameDoneEntry>& out) {
+        void collect_frame_done_entries(const Tree* tree, const wlr_box& out_box,
+                                        std::vector<SceneOutputScratch::FrameDoneEntry>& out) {
             auto on_rect = [&](const Rect* r, const wlr_box& vis, const std::optional<RoundClip>& eff_round) {
                 if (r->color()[3] < 1.0f) {
                     return;
@@ -511,7 +601,8 @@ namespace frost::scene {
 
     }
 
-    SceneOutput::SceneOutput(Scene& scene, wlr_output* output) : m_scene(scene), m_output(output) {
+    SceneOutput::SceneOutput(Scene& scene, wlr_output* output)
+        : m_scene(scene), m_output(output), m_scratch(std::make_unique<SceneOutputScratch>()) {
         wlr_damage_ring_init(&m_damage_ring);
         m_listeners.listen(&output->events.commit, this, &SceneOutput::on_output_commit);
         m_listeners.listen(&output->events.damage, this, &SceneOutput::on_output_damage);
@@ -607,6 +698,11 @@ namespace frost::scene {
         m_out_timeline = nullptr;
     }
 
+    void SceneOutput::invalidate_frame_done_cache() noexcept {
+        m_frame_done_valid = false;
+        m_scratch->frame_done_surfaces.clear();
+    }
+
     void SceneOutput::note_scanout_candidate(wlr_surface* surface) noexcept {
         if (!surface) {
             m_scanout_feedback_debounce = 0;
@@ -661,12 +757,15 @@ namespace frost::scene {
     }
 
     void SceneOutput::set_layout_output(wlr_output_layout_output* layout_output) noexcept {
+        invalidate_frame_done_cache();
         m_layout_destroy.reset();
         m_layout_output = layout_output;
         if (m_layout_output) {
             set_position(m_layout_output->x, m_layout_output->y);
-            m_layout_destroy.connect_once(&m_layout_output->events.destroy,
-                                          [this](void*) { m_layout_output = nullptr; });
+            m_layout_destroy.connect_once(&m_layout_output->events.destroy, [this](void*) {
+                m_layout_output = nullptr;
+                invalidate_frame_done_cache();
+            });
         }
     }
 
@@ -674,6 +773,7 @@ namespace frost::scene {
         if (m_x != x || m_y != y) {
             m_x = x;
             m_y = y;
+            invalidate_frame_done_cache();
             damage_whole();
         }
     }
@@ -690,9 +790,10 @@ namespace frost::scene {
         if (!m_output || !m_output->enabled || box.width <= 0 || box.height <= 0) {
             return;
         }
-        if (m_layout_output) {
+        if (m_layout_output && (m_x != m_layout_output->x || m_y != m_layout_output->y)) {
             m_x = m_layout_output->x;
             m_y = m_layout_output->y;
+            invalidate_frame_done_cache();
         }
 
         int eff_w = 0;
@@ -751,6 +852,7 @@ namespace frost::scene {
         m_pending_out_point = 0;
 
         if ((event->state->committed & WLR_OUTPUT_STATE_ENABLED) != 0 && !event->state->enabled) {
+            invalidate_frame_done_cache();
             if (m_output && m_scene.root()) {
                 notify_leaves_for_disabled(m_scene.root(), m_output);
             }
@@ -759,9 +861,14 @@ namespace frost::scene {
             return;
         }
 
-        constexpr uint32_t full_damage_mask =
-            WLR_OUTPUT_STATE_MODE | WLR_OUTPUT_STATE_TRANSFORM | WLR_OUTPUT_STATE_SCALE | WLR_OUTPUT_STATE_ENABLED |
-            WLR_OUTPUT_STATE_COLOR_TRANSFORM | WLR_OUTPUT_STATE_IMAGE_DESCRIPTION | WLR_OUTPUT_STATE_RENDER_FORMAT;
+        constexpr uint32_t geometry_mask =
+            WLR_OUTPUT_STATE_MODE | WLR_OUTPUT_STATE_TRANSFORM | WLR_OUTPUT_STATE_SCALE | WLR_OUTPUT_STATE_ENABLED;
+        if ((event->state->committed & geometry_mask) != 0) {
+            invalidate_frame_done_cache();
+        }
+
+        constexpr uint32_t full_damage_mask = geometry_mask | WLR_OUTPUT_STATE_COLOR_TRANSFORM |
+                                              WLR_OUTPUT_STATE_IMAGE_DESCRIPTION | WLR_OUTPUT_STATE_RENDER_FORMAT;
         if ((event->state->committed & full_damage_mask) != 0) {
             damage_whole();
         }
@@ -782,6 +889,7 @@ namespace frost::scene {
     }
 
     void SceneOutput::on_output_destroy() {
+        invalidate_frame_done_cache();
         m_listeners.clear();
         note_scanout_candidate(nullptr);
         clear_sw_gamma_transform();
@@ -867,7 +975,7 @@ namespace frost::scene {
             }
             bool set_signal_timeline = false;
             uint64_t next_out_point = 0;
-            if (m_out_timeline) {
+            if (m_out_timeline && wait_timeline && sync_state) {
                 next_out_point = m_out_point + 1;
                 wlr_output_state_set_signal_timeline(&pending, m_out_timeline, next_out_point);
                 set_signal_timeline = true;
@@ -1013,8 +1121,6 @@ namespace frost::scene {
                                             uint64_t next_in_point) noexcept {
         m_in_point = next_in_point;
         wlr_output_state_set_wait_timeline(state, m_in_timeline, m_in_point);
-        wlr_output_state_set_signal_timeline(state, m_out_timeline, ++m_out_point);
-        m_pending_out_point = m_out_point;
         for (const auto& item : items) {
             if (item.kind == RenderItem::Kind::Buffer && item.buffer && item.texture &&
                 item.visible_damage.not_empty()) {
@@ -1029,6 +1135,7 @@ namespace frost::scene {
     }
 
     bool SceneOutput::build_state(wlr_output_state* state) {
+        invalidate_frame_done_cache();
         if (!m_output || !m_output->enabled || !m_output->renderer || !state) {
             return false;
         }
@@ -1050,6 +1157,7 @@ namespace frost::scene {
         int eff_px_h = 0;
         wlr_output_transformed_resolution(m_output, &eff_px_w, &eff_px_h);
         const wlr_box out_box{.x = m_x, .y = m_y, .width = eff_w, .height = eff_h};
+        const wlr_box out_phys_box{.x = 0, .y = 0, .width = phys_w, .height = phys_h};
 
         const bool gamma_applied_this_build = apply_gamma_control(state);
         auto rollback_gamma = [&] noexcept {
@@ -1059,13 +1167,42 @@ namespace frost::scene {
             }
         };
 
-        std::vector<RenderItem> items;
+        struct ScratchGuard {
+            explicit ScratchGuard(SceneOutputScratch& s) noexcept : scratch(s) {
+                scratch.render_items.clear();
+                scratch.zero_opacity_buffers.clear();
+            }
+            ScratchGuard(const ScratchGuard&) = delete;
+            ScratchGuard& operator=(const ScratchGuard&) = delete;
+            ~ScratchGuard() {
+                scratch.render_items.clear();
+                scratch.zero_opacity_buffers.clear();
+            }
+            SceneOutputScratch& scratch;
+        };
+        const ScratchGuard scratch_guard(*m_scratch);
+
+        auto& items = m_scratch->render_items;
+        auto& zero_opacity = m_scratch->zero_opacity_buffers;
         if (m_scene.root()) {
-            collect_items(m_scene.root(), out_box, m_output, eff_px_w, eff_px_h, items);
+            collect_items(m_scene.root(), out_box, m_output, eff_px_w, eff_px_h, out_phys_box, items, zero_opacity);
         }
 
         wlr_surface* scanout_candidate_surface = nullptr;
         if (try_direct_scanout(state, items, phys_w, phys_h, scanout_candidate_surface)) {
+            for (auto it = zero_opacity.rbegin(); it != zero_opacity.rend(); ++it) {
+                if (it->item_index != items.size()) {
+                    break;
+                }
+                if (wlr_surface* surf = primary_surface_for_output(it->buffer, m_output)) {
+                    m_scratch->frame_done_surfaces.push_back(surf);
+                }
+            }
+            if (wlr_surface* surf = primary_surface_for_output(items.back().buffer, m_output)) {
+                m_scratch->frame_done_surfaces.push_back(surf);
+            }
+            m_frame_done_generation = m_scene.generation();
+            m_frame_done_valid = true;
             return true;
         }
         note_scanout_candidate(scanout_candidate_surface);
@@ -1117,11 +1254,14 @@ namespace frost::scene {
             }
         }
 
-        PixmanRegion remaining = compute_visible_damage(items, frame_damage);
+        PixmanRegion remaining = compute_visible_damage_and_frame_done(items, zero_opacity, frame_damage, out_phys_box,
+                                                                       m_output, m_scratch->frame_done_surfaces);
+        m_frame_done_generation = m_scene.generation();
+        m_frame_done_valid = true;
 
         wlr_buffer_pass_options pass_opts{};
         pass_opts.color_transform = m_sw_gamma_transform;
-        const bool use_explicit_sync = (m_in_timeline != nullptr && m_out_timeline != nullptr);
+        const bool use_explicit_sync = (m_in_timeline != nullptr);
         const uint64_t next_in_point = use_explicit_sync ? (m_in_point + 1) : 0;
         if (use_explicit_sync) {
             pass_opts.signal_timeline = m_in_timeline;
@@ -1163,13 +1303,26 @@ namespace frost::scene {
     }
 
     void SceneOutput::send_frame_done(const timespec* when) noexcept {
+        const bool had_cache = std::exchange(m_frame_done_valid, false);
         if (!m_output || !m_output->enabled || !m_scene.root() || !when) {
+            m_scratch->frame_done_surfaces.clear();
             return;
         }
-        if (m_layout_output) {
+        bool use_cache = had_cache && m_frame_done_generation == m_scene.generation();
+        if (m_layout_output && (m_x != m_layout_output->x || m_y != m_layout_output->y)) {
             m_x = m_layout_output->x;
             m_y = m_layout_output->y;
+            use_cache = false;
         }
+        if (use_cache) {
+            for (wlr_surface* surf : m_scratch->frame_done_surfaces) {
+                wlr_surface_send_frame_done(surf, when);
+            }
+            m_scratch->frame_done_surfaces.clear();
+            return;
+        }
+        m_scratch->frame_done_surfaces.clear();
+
         int eff_w = 0;
         int eff_h = 0;
         wlr_output_effective_resolution(m_output, &eff_w, &eff_h);
@@ -1178,31 +1331,31 @@ namespace frost::scene {
         }
         const wlr_box out_box{.x = m_x, .y = m_y, .width = eff_w, .height = eff_h};
 
-        std::vector<FrameDoneEntry> entries;
+        auto& entries = m_scratch->frame_done_entries;
+        entries.clear();
         collect_frame_done_entries(m_scene.root(), out_box, entries);
 
-        PixmanRegion occluded;
+        PixmanRegion unoccluded(out_box);
 
         for (auto it = entries.rbegin(); it != entries.rend(); ++it) {
+            if (!unoccluded.not_empty()) {
+                break;
+            }
             if (it->opaque_rect) {
                 PixmanRegion rect_reg(it->vis);
                 if (it->round_clip && it->round_clip->radius > 0.0f) {
                     clip_opaque_to_round_clip(rect_reg.get(), *it->round_clip);
                 }
-                pixman_region32_union(occluded.get(), occluded.get(), rect_reg.get());
+                pixman_region32_subtract(unoccluded.get(), unoccluded.get(), rect_reg.get());
                 continue;
             }
             const Buffer* b = it->buffer;
             if (!b || !b->surface()) {
                 continue;
             }
-            const bool is_primary = !b->primary_output() || b->primary_output() == m_output;
-            if (is_primary) {
-                PixmanRegion vis_reg(it->vis);
-                pixman_region32_subtract(vis_reg.get(), vis_reg.get(), occluded.get());
-                if (vis_reg.not_empty()) {
-                    wlr_surface_send_frame_done(b->surface(), when);
-                }
+            if (wlr_surface* surf = primary_surface_for_output(b, m_output);
+                surf && box_overlaps_region(unoccluded, it->vis)) {
+                wlr_surface_send_frame_done(surf, when);
             }
 
             if (b->opacity() >= 1.0f) {
@@ -1217,10 +1370,11 @@ namespace frost::scene {
                     if (it->round_clip && it->round_clip->radius > 0.0f) {
                         clip_opaque_to_round_clip(op.get(), *it->round_clip);
                     }
-                    pixman_region32_union(occluded.get(), occluded.get(), op.get());
+                    pixman_region32_subtract(unoccluded.get(), unoccluded.get(), op.get());
                 }
             }
         }
+        entries.clear();
     }
 
 }

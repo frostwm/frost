@@ -23,6 +23,7 @@ namespace frost::scene {
     class Buffer;
     class SceneOutput;
     struct RenderItem;
+    struct SceneOutputScratch;
 
     struct RoundClip {
         wlr_box box{};
@@ -282,7 +283,7 @@ namespace frost::scene {
         [[nodiscard]] wlr_output* primary_output() const noexcept { return m_primary_output; }
 
         void set_buffer(wlr_buffer* buffer, const pixman_region32_t* damage = nullptr) noexcept;
-        void set_surface(wlr_surface* surface) noexcept { m_surface = surface; }
+        void set_surface(wlr_surface* surface) noexcept;
         void clear_surface(bool send_leave) noexcept;
         void set_source_box(const wlr_fbox& box) noexcept;
         void set_dest_size(int w, int h) noexcept;
@@ -375,6 +376,7 @@ namespace frost::scene {
         void fail_gamma_control() noexcept;
         [[nodiscard]] bool apply_gamma_control(wlr_output_state* state) noexcept;
         void destroy_timelines() noexcept;
+        void invalidate_frame_done_cache() noexcept;
         void note_scanout_candidate(wlr_surface* surface) noexcept;
         void update_scanout_feedback(wlr_surface* surface) noexcept;
         [[nodiscard]] bool try_direct_scanout(wlr_output_state* state, std::span<const RenderItem> items, int phys_w,
@@ -403,6 +405,9 @@ namespace frost::scene {
         wlr_drm_syncobj_timeline* m_out_timeline = nullptr;
         uint64_t m_out_point = 0;
         uint64_t m_pending_out_point = 0;
+        std::unique_ptr<SceneOutputScratch> m_scratch;
+        uint64_t m_frame_done_generation = 0;
+        bool m_frame_done_valid = false;
 
         ListenerGroup m_listeners;
         WlListener m_output_destroy;

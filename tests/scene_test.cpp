@@ -1,14 +1,26 @@
+#include "env.hpp"
+#include "frost/render/renderer.hpp"
 #include "frost/scene.hpp"
 #include "frost/scene/graph.hpp"
 
+#include <drm_fourcc.h>
 #include <gtest/gtest.h>
+#include <sys/socket.h>
+#include <unistd.h>
 
 #include <array>
+#include <cstdint>
+#include <ctime>
 #include <memory>
 #include <optional>
 #include <tuple>
 #include <type_traits>
 #include <vector>
+
+extern "C" {
+#include <wayland-server-protocol.h>
+#include <wlr/backend/headless.h>
+}
 
 namespace frost {
 
@@ -471,6 +483,383 @@ namespace frost {
             EXPECT_TRUE(border_node->enabled());
             border.update(200, 100, 4, color, 0.0f, 0.0f, 2.0f, nullptr);
             EXPECT_FALSE(border_node->enabled());
+        }
+
+        struct TestShmBuffer {
+            wlr_buffer base{};
+            uint32_t format = DRM_FORMAT_ARGB8888;
+            size_t stride = 0;
+            std::vector<uint8_t>* pixels = nullptr;
+        };
+        static_assert(std::is_standard_layout_v<TestShmBuffer>);
+
+        void test_shm_buffer_destroy(wlr_buffer* wlr_buf) {
+            auto* buf = reinterpret_cast<TestShmBuffer*>(wlr_buf);
+            wlr_buffer_finish(&buf->base);
+            delete buf->pixels;
+            delete buf;
+        }
+
+        bool test_shm_buffer_begin_data_ptr_access(wlr_buffer* wlr_buf, uint32_t /*flags*/, void** data,
+                                                   uint32_t* format, size_t* stride) {
+            auto* buf = reinterpret_cast<TestShmBuffer*>(wlr_buf);
+            *data = buf->pixels->data();
+            *format = buf->format;
+            *stride = buf->stride;
+            return true;
+        }
+
+        void test_shm_buffer_end_data_ptr_access(wlr_buffer* /*wlr_buf*/) {}
+
+        constexpr wlr_buffer_impl k_test_shm_buffer_impl{
+            .destroy = test_shm_buffer_destroy,
+            .get_dmabuf = nullptr,
+            .get_shm = nullptr,
+            .begin_data_ptr_access = test_shm_buffer_begin_data_ptr_access,
+            .end_data_ptr_access = test_shm_buffer_end_data_ptr_access,
+        };
+
+        scene::Buffer* add_shm_buffer(scene::Tree& parent, int width, int height, uint8_t alpha = 255) {
+            const size_t stride = static_cast<size_t>(width) * 4U;
+            auto pixels = std::make_unique<std::vector<uint8_t>>(stride * static_cast<size_t>(height), alpha);
+            auto* raw = new TestShmBuffer{};
+            raw->stride = stride;
+            raw->pixels = pixels.release();
+            wlr_buffer_init(&raw->base, &k_test_shm_buffer_impl, width, height);
+            scene::Buffer* buf = parent.create_buffer(&raw->base);
+            wlr_buffer_drop(&raw->base);
+            return buf;
+        }
+
+        struct OutputStateGuard {
+            wlr_output_state state{};
+
+            OutputStateGuard() noexcept { wlr_output_state_init(&state); }
+            OutputStateGuard(const OutputStateGuard&) = delete;
+            OutputStateGuard& operator=(const OutputStateGuard&) = delete;
+            ~OutputStateGuard() { wlr_output_state_finish(&state); }
+        };
+
+        struct TestSurface {
+            wlr_surface surface{};
+            wl_client* client = nullptr;
+            bool initialized = false;
+
+            TestSurface() = default;
+            TestSurface(const TestSurface&) = delete;
+            TestSurface& operator=(const TestSurface&) = delete;
+
+            void init(wl_client* wl_client_ptr, int width, int height, bool opaque) {
+                client = wl_client_ptr;
+                surface.resource = wl_resource_create(client, &wl_surface_interface, 6, 0);
+                surface.current.width = width;
+                surface.current.height = height;
+                surface.mapped = true;
+                wl_list_init(&surface.current.frame_callback_list);
+                wl_list_init(&surface.current_outputs);
+                wl_list_init(&surface.WLR_PRIVATE.synced);
+                wlr_addon_set_init(&surface.addons);
+                if (opaque) {
+                    pixman_region32_init_rect(&surface.opaque_region, 0, 0, static_cast<unsigned>(width),
+                                              static_cast<unsigned>(height));
+                } else {
+                    pixman_region32_init(&surface.opaque_region);
+                }
+                initialized = true;
+            }
+
+            void queue_frame_callback() {
+                wl_resource* cb = wl_resource_create(client, &wl_callback_interface, 1, 0);
+                ASSERT_NE(cb, nullptr);
+                wl_resource_set_destructor(cb, [](wl_resource* res) { wl_list_remove(wl_resource_get_link(res)); });
+                wl_list_insert(&surface.current.frame_callback_list, wl_resource_get_link(cb));
+            }
+
+            [[nodiscard]] bool frame_done_fired() const noexcept {
+                return wl_list_empty(&surface.current.frame_callback_list) != 0;
+            }
+
+            ~TestSurface() {
+                if (!initialized) {
+                    return;
+                }
+                wl_resource* res = nullptr;
+                wl_resource* tmp = nullptr;
+                wl_resource_for_each_safe(res, tmp, &surface.current.frame_callback_list) {
+                    wl_resource_destroy(res);
+                }
+                wlr_addon_set_finish(&surface.addons);
+                pixman_region32_fini(&surface.opaque_region);
+                if (surface.resource) {
+                    wl_resource_destroy(surface.resource);
+                }
+            }
+        };
+
+        struct HeadlessSceneEnv {
+            test::ScopedEnv force_sw{"WLR_RENDERER_FORCE_SOFTWARE", "1"};
+            wl_display* display = nullptr;
+            wlr_backend* backend = nullptr;
+            wlr_renderer* renderer = nullptr;
+            wlr_allocator* allocator = nullptr;
+            wlr_output* output = nullptr;
+            wlr_output_layout* output_layout = nullptr;
+            wl_client* client = nullptr;
+            int peer_fd = -1;
+            std::unique_ptr<Scene> scene;
+            std::unique_ptr<scene::SceneOutput> scene_output;
+
+            HeadlessSceneEnv() = default;
+            HeadlessSceneEnv(const HeadlessSceneEnv&) = delete;
+            HeadlessSceneEnv& operator=(const HeadlessSceneEnv&) = delete;
+
+            [[nodiscard]] bool init(unsigned int width, unsigned int height) {
+                display = wl_display_create();
+                if (!display) {
+                    return false;
+                }
+                backend = wlr_headless_backend_create(wl_display_get_event_loop(display));
+                if (!backend) {
+                    return false;
+                }
+                renderer = render::Renderer::create(backend);
+                if (!renderer) {
+                    return false;
+                }
+                allocator = wlr_allocator_autocreate(backend, renderer);
+                if (!allocator) {
+                    return false;
+                }
+                if (!wlr_backend_start(backend)) {
+                    return false;
+                }
+                output = wlr_headless_add_output(backend, width, height);
+                if (!output || !wlr_output_init_render(output, allocator, renderer)) {
+                    return false;
+                }
+
+                wlr_output_state enable_state{};
+                wlr_output_state_init(&enable_state);
+                wlr_output_state_set_enabled(&enable_state, true);
+                const bool enabled = wlr_output_commit_state(output, &enable_state);
+                wlr_output_state_finish(&enable_state);
+                if (!enabled) {
+                    return false;
+                }
+
+                output_layout = wlr_output_layout_create(display);
+                if (!output_layout) {
+                    return false;
+                }
+                wlr_output_layout_output* lo = wlr_output_layout_add_auto(output_layout, output);
+                if (!lo) {
+                    return false;
+                }
+
+                std::array<int, 2> sv{-1, -1};
+                if (socketpair(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0, sv.data()) != 0) {
+                    return false;
+                }
+                peer_fd = sv[1];
+                client = wl_client_create(display, sv[0]);
+                if (!client) {
+                    close(sv[0]);
+                    return false;
+                }
+
+                scene = std::make_unique<Scene>(display, output_layout);
+                scene_output = scene->create_output(output);
+                if (!scene_output) {
+                    return false;
+                }
+                scene->add_to_output_layout(lo, scene_output.get());
+                return true;
+            }
+
+            void teardown_scene() {
+                scene_output.reset();
+                scene.reset();
+            }
+
+            ~HeadlessSceneEnv() {
+                teardown_scene();
+                if (client) {
+                    wl_client_destroy(client);
+                }
+                if (peer_fd >= 0) {
+                    close(peer_fd);
+                }
+                if (output_layout) {
+                    wlr_output_layout_destroy(output_layout);
+                }
+                if (backend) {
+                    wlr_backend_destroy(backend);
+                }
+                if (allocator) {
+                    wlr_allocator_destroy(allocator);
+                }
+                if (renderer) {
+                    wlr_renderer_destroy(renderer);
+                }
+                if (display) {
+                    wl_display_destroy(display);
+                }
+            }
+        };
+
+        TEST(SceneGraphTest, GenerationBumpsOnSceneMutations) {
+            struct DisplayDeleter {
+                void operator()(wl_display* d) const noexcept { wl_display_destroy(d); }
+            };
+            struct LayoutDeleter {
+                void operator()(wlr_output_layout* l) const noexcept { wlr_output_layout_destroy(l); }
+            };
+
+            const std::unique_ptr<wl_display, DisplayDeleter> display(wl_display_create());
+            ASSERT_NE(display, nullptr);
+            const std::unique_ptr<wlr_output_layout, LayoutDeleter> layout(wlr_output_layout_create(display.get()));
+            ASSERT_NE(layout, nullptr);
+
+            Scene scene(display.get(), layout.get());
+            uint64_t gen = scene.generation();
+
+            scene::Rect* rect = scene.windows()->create_rect(20, 20, k_opaque);
+            EXPECT_GT(scene.generation(), gen);
+            gen = scene.generation();
+
+            rect->set_position(10, 15);
+            EXPECT_GT(scene.generation(), gen);
+            gen = scene.generation();
+
+            rect->set_position(10, 15);
+            EXPECT_EQ(scene.generation(), gen);
+
+            rect->set_size(40, 30);
+            EXPECT_GT(scene.generation(), gen);
+            gen = scene.generation();
+
+            rect->set_enabled(false);
+            EXPECT_GT(scene.generation(), gen);
+            gen = scene.generation();
+
+            scene::Buffer* buf = add_dummy_buffer(*scene.windows(), 32, 32);
+            EXPECT_GT(scene.generation(), gen);
+            gen = scene.generation();
+
+            buf->set_opacity(0.5f);
+            EXPECT_GT(scene.generation(), gen);
+            gen = scene.generation();
+
+            buf->set_opacity(0.5f);
+            EXPECT_EQ(scene.generation(), gen);
+
+            buf->destroy();
+            EXPECT_GT(scene.generation(), gen);
+        }
+
+        TEST(SceneOutputTest, SinglePassFrameDoneCacheHandlesOcclusionZeroOpacityAndInvalidation) {
+            HeadlessSceneEnv env;
+            ASSERT_TRUE(env.init(64, 64));
+
+            TestSurface bottom_surf;
+            TestSurface zero_below_surf;
+            TestSurface mid_surf;
+            TestSurface zero_above_surf;
+            bottom_surf.init(env.client, 64, 64, true);
+            zero_below_surf.init(env.client, 16, 16, false);
+            mid_surf.init(env.client, 64, 64, true);
+            zero_above_surf.init(env.client, 16, 16, false);
+
+            struct SceneTeardownGuard {
+                HeadlessSceneEnv& env;
+                explicit SceneTeardownGuard(HeadlessSceneEnv& e) noexcept : env(e) {}
+                SceneTeardownGuard(const SceneTeardownGuard&) = delete;
+                SceneTeardownGuard& operator=(const SceneTeardownGuard&) = delete;
+                ~SceneTeardownGuard() { env.teardown_scene(); }
+            };
+            const SceneTeardownGuard teardown_guard(env);
+
+            scene::Buffer* bottom_buf = add_shm_buffer(*env.scene->windows(), 64, 64);
+            bottom_buf->set_surface(&bottom_surf.surface);
+
+            scene::Buffer* zero_below_buf = add_shm_buffer(*env.scene->windows(), 16, 16);
+            zero_below_buf->set_position(8, 8);
+            zero_below_buf->set_opacity(0.0f);
+            zero_below_buf->set_surface(&zero_below_surf.surface);
+
+            scene::Buffer* mid_buf = add_shm_buffer(*env.scene->windows(), 64, 64);
+            mid_buf->set_surface(&mid_surf.surface);
+
+            scene::Buffer* zero_above_buf = add_shm_buffer(*env.scene->windows(), 16, 16);
+            zero_above_buf->set_position(8, 8);
+            zero_above_buf->set_opacity(0.0f);
+            zero_above_buf->set_surface(&zero_above_surf.surface);
+
+            auto queue_all = [&] {
+                bottom_surf.queue_frame_callback();
+                zero_below_surf.queue_frame_callback();
+                mid_surf.queue_frame_callback();
+                zero_above_surf.queue_frame_callback();
+            };
+
+            const timespec ts{.tv_sec = 1, .tv_nsec = 0};
+
+            queue_all();
+            {
+                OutputStateGuard guard;
+                ASSERT_TRUE(env.scene_output->build_state(&guard.state));
+                EXPECT_NE(guard.state.committed & WLR_OUTPUT_STATE_BUFFER, 0U);
+                EXPECT_EQ(guard.state.buffer, mid_buf->raw_buffer());
+                EXPECT_EQ(guard.state.committed & WLR_OUTPUT_STATE_SIGNAL_TIMELINE, 0U);
+                ASSERT_TRUE(wlr_output_commit_state(env.output, &guard.state));
+            }
+
+            env.scene_output->send_frame_done(&ts);
+            EXPECT_FALSE(bottom_surf.frame_done_fired());
+            EXPECT_FALSE(zero_below_surf.frame_done_fired());
+            EXPECT_TRUE(mid_surf.frame_done_fired());
+            EXPECT_TRUE(zero_above_surf.frame_done_fired());
+
+            constexpr std::array<float, 4> translucent{0.0f, 0.0f, 0.0f, 0.25f};
+            scene::Rect* overlay = env.scene->ui()->create_rect(4, 4, translucent);
+            ASSERT_NE(overlay, nullptr);
+
+            queue_all();
+            {
+                OutputStateGuard guard;
+                ASSERT_TRUE(env.scene_output->build_state(&guard.state));
+                EXPECT_NE(guard.state.committed & WLR_OUTPUT_STATE_BUFFER, 0U);
+                EXPECT_NE(guard.state.buffer, mid_buf->raw_buffer());
+                EXPECT_EQ(guard.state.committed & WLR_OUTPUT_STATE_SIGNAL_TIMELINE, 0U);
+                ASSERT_TRUE(wlr_output_commit_state(env.output, &guard.state));
+            }
+
+            env.scene_output->send_frame_done(&ts);
+            EXPECT_FALSE(bottom_surf.frame_done_fired());
+            EXPECT_FALSE(zero_below_surf.frame_done_fired());
+            EXPECT_TRUE(mid_surf.frame_done_fired());
+            EXPECT_TRUE(zero_above_surf.frame_done_fired());
+
+            queue_all();
+            env.scene_output->send_frame_done(&ts);
+            EXPECT_FALSE(bottom_surf.frame_done_fired());
+            EXPECT_FALSE(zero_below_surf.frame_done_fired());
+            EXPECT_TRUE(mid_surf.frame_done_fired());
+            EXPECT_TRUE(zero_above_surf.frame_done_fired());
+
+            queue_all();
+            env.scene_output->damage_whole();
+            {
+                OutputStateGuard guard;
+                ASSERT_TRUE(env.scene_output->build_state(&guard.state));
+            }
+
+            mid_buf->set_enabled(false);
+            env.scene_output->send_frame_done(&ts);
+            EXPECT_TRUE(bottom_surf.frame_done_fired());
+            EXPECT_TRUE(zero_below_surf.frame_done_fired());
+            EXPECT_FALSE(mid_surf.frame_done_fired());
+            EXPECT_TRUE(zero_above_surf.frame_done_fired());
         }
 
     }
