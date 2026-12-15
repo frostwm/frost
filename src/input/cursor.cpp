@@ -701,7 +701,16 @@ namespace frost::input {
             return;
         }
 
+        const wlr_seat_pointer_state& ptr = m_input.seat().raw()->pointer_state;
+        const wlr_surface* prev_surface = ptr.focused_surface;
+        const double prev_sx = ptr.sx;
+        const double prev_sy = ptr.sy;
+
         process_motion(now_msec());
+
+        if (ptr.focused_surface && (ptr.focused_surface != prev_surface || ptr.sx != prev_sx || ptr.sy != prev_sy)) {
+            m_input.seat().notify_frame();
+        }
     }
 
 }
