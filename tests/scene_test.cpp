@@ -757,6 +757,67 @@ namespace frost {
             EXPECT_GT(scene.generation(), gen);
         }
 
+        TEST(SceneGraphTest, SurfaceAttachmentDestroyCleansUpChildSubsurfaceTrees) {
+            auto init_surface = [](wlr_surface& surf) {
+                wl_signal_init(&surf.events.commit);
+                wl_signal_init(&surf.events.map);
+                wl_signal_init(&surf.events.unmap);
+                wl_signal_init(&surf.events.new_subsurface);
+                wl_signal_init(&surf.events.destroy);
+                wl_list_init(&surf.current.subsurfaces_below);
+                wl_list_init(&surf.current.subsurfaces_above);
+                wl_list_init(&surf.current.frame_callback_list);
+                wl_list_init(&surf.current_outputs);
+                wl_list_init(&surf.WLR_PRIVATE.synced);
+                wlr_addon_set_init(&surf.addons);
+            };
+
+            wlr_surface parent_surf{};
+            wlr_surface child_surf{};
+            init_surface(parent_surf);
+            init_surface(child_surf);
+
+            wlr_subsurface child_sub{};
+            child_sub.surface = &child_surf;
+            child_sub.parent = &parent_surf;
+            wl_signal_init(&child_sub.events.destroy);
+            wl_list_insert(&parent_surf.current.subsurfaces_above, &child_sub.current.link);
+
+            scene::Tree root(nullptr, nullptr);
+            scene::Tree* parent_tree = scene::create_subsurface_tree(&root, &parent_surf);
+            ASSERT_NE(parent_tree, nullptr);
+            ASSERT_EQ(parent_tree->children().size(), 2U);
+
+            scene::Tree* child_tree = nullptr;
+            scene::Buffer* parent_buf = nullptr;
+            for (scene::Node* child : parent_tree->children()) {
+                if (child->type() == scene::NodeType::Tree) {
+                    child_tree = static_cast<scene::Tree*>(child);
+                } else if (child->type() == scene::NodeType::Buffer) {
+                    parent_buf = static_cast<scene::Buffer*>(child);
+                }
+            }
+            ASSERT_NE(child_tree, nullptr);
+            ASSERT_NE(parent_buf, nullptr);
+
+            bool child_tree_destroyed = false;
+            WlListener child_destroy;
+            child_destroy.connect_once(child_tree->destroy_signal(),
+                                       [&child_tree_destroyed](void*) { child_tree_destroyed = true; });
+
+            wl_signal_emit_mutable(&parent_surf.events.destroy, &parent_surf);
+            EXPECT_TRUE(child_tree_destroyed);
+            ASSERT_EQ(parent_tree->children().size(), 1U);
+            EXPECT_EQ(parent_tree->children()[0], parent_buf);
+            EXPECT_FALSE(parent_buf->enabled());
+
+            wl_signal_emit_mutable(&child_sub.events.destroy, &child_sub);
+            wl_signal_emit_mutable(&child_surf.events.destroy, &child_surf);
+
+            wlr_addon_set_finish(&child_surf.addons);
+            wlr_addon_set_finish(&parent_surf.addons);
+        }
+
         TEST(SceneOutputTest, SinglePassFrameDoneCacheHandlesOcclusionZeroOpacityAndInvalidation) {
             HeadlessSceneEnv env;
             ASSERT_TRUE(env.init(64, 64));

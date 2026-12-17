@@ -199,7 +199,13 @@ namespace frost::scene {
             void on_destroy() {
                 m_surface = nullptr;
                 m_listeners.clear();
-                m_subs.clear();
+                auto subs = std::exchange(m_subs, {});
+                for (const auto& entry : subs) {
+                    entry->destroy_listener.reset();
+                    if (entry->tree) {
+                        entry->tree->destroy();
+                    }
+                }
                 if (m_buffer) {
                     m_buffer->clear_surface(false);
                     m_buffer->set_buffer(nullptr);
