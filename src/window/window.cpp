@@ -906,13 +906,16 @@ namespace frost {
     wlr_box Window::target_box() const noexcept {
         if (!is_floating() && m_assigned_width > 0 && m_assigned_height > 0) {
             return {
-                .x = m_animation.base_x(),
-                .y = m_animation.base_y(),
+                .x = m_animation.target_x(),
+                .y = m_animation.target_y(),
                 .width = m_assigned_width,
                 .height = m_assigned_height,
             };
         }
-        return visible_box();
+        wlr_box box = visible_box();
+        box.x = m_animation.target_x();
+        box.y = m_animation.target_y();
+        return box;
     }
 
     void Window::center(const wlr_box& area) noexcept {
