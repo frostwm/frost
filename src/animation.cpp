@@ -669,11 +669,13 @@ namespace frost {
                 m_moving = false;
                 m_spring_x.reset(m_target_x, 0.0);
                 m_spring_y.reset(m_target_y, 0.0);
+                m_base_x = m_target_x;
+                m_base_y = m_target_y;
+            } else {
+                m_base_x = static_cast<int>(std::round(m_spring_x.value()));
+                m_base_y = static_cast<int>(std::round(m_spring_y.value()));
             }
         }
-
-        m_base_x = m_moving ? static_cast<int>(std::round(m_spring_x.value())) : m_target_x;
-        m_base_y = m_moving ? static_cast<int>(std::round(m_spring_y.value())) : m_target_y;
 
         bool opening_changed = false;
         if (m_opening) {
