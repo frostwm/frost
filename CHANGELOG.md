@@ -1,5 +1,37 @@
 # Changelog
 
+## [0.14.0](https://github.com/frostwm/frost/compare/v0.13.0...v0.14.0) (2026-12-20)
+
+
+### Features
+
+* add input focus-follows-mouse configuration ([ad66771](https://github.com/frostwm/frost/commit/ad66771db6f3fc8c392701198161d24d068f0193))
+* add input warp-mouse-to-focus configuration ([1bcbd40](https://github.com/frostwm/frost/commit/1bcbd40e8183421973ad566b13b2061d2a797b91))
+* apply decoration rounding to UI overlays ([8c11aa1](https://github.com/frostwm/frost/commit/8c11aa174050928b1a38f9f1d919ea3d3e8b44b5))
+* chain rapid workspace slides and allow mid-air swipe catch ([7a106be](https://github.com/frostwm/frost/commit/7a106bea511dc1639822cdf7633561f41537cf3c))
+* keep workspace slides active during input and window actions ([6cb8cf8](https://github.com/frostwm/frost/commit/6cb8cf8c4cc97dd608681e13bcda5ef4a7820339))
+* run window and closing animations concurrently with workspace slides ([8806423](https://github.com/frostwm/frost/commit/880642381aa24c0ca5d420dca986f325b73cee26))
+
+
+### Bug Fixes
+
+* destroy child subsurface trees on surface destruction ([27e3c06](https://github.com/frostwm/frost/commit/27e3c068203cf2b04d2621be0444d71f556fd69b))
+* detach and disable layer before dismissing popups on destroy ([c8f8c5d](https://github.com/frostwm/frost/commit/c8f8c5d9bc7480622deb89d398f74e68cc0cd291))
+* fail render pass on explicit sync wait error and skip clipped draws ([6889940](https://github.com/frostwm/frost/commit/6889940226a3f840cd0946ab4a4b27411a81c111))
+* move PQ SDR luminance scaling from shader to luminance_multiplier ([1693eeb](https://github.com/frostwm/frost/commit/1693eebc2f6b933cad08eb11512320786d725a48))
+* only update base position in WindowAnimation::step while moving ([f579548](https://github.com/frostwm/frost/commit/f5795487d1eb2f7b812d9c4d53a00cf57c00fb12))
+* send pointer frame when cursor focus updates ([a5d9e9e](https://github.com/frostwm/frost/commit/a5d9e9e9b9359aef4264882f1c7628a2f1aed292))
+* use animation target coordinates in Window::target_box ([02aa8f9](https://github.com/frostwm/frost/commit/02aa8f9a631e5588bf40fb9e4645f73c5bc60b44))
+* use subtractive coverage in border fragment shader ([a92ff08](https://github.com/frostwm/frost/commit/a92ff085af58a5059b73b473b60c082031b38df9))
+
+
+### Performance Improvements
+
+* avoid redundant overlay sync on config reload ([92290ac](https://github.com/frostwm/frost/commit/92290ac1031ab2619395e96a6e0bf2c5b63b601c))
+* cache frame_done in SceneOutput and drop unused signal timeline ([1effb9b](https://github.com/frostwm/frost/commit/1effb9b892e36e8390517223c2432dd6e8e4e5c4))
+* defer and scissor linear FBO clears in render pass ([dd7d211](https://github.com/frostwm/frost/commit/dd7d211f46eb8d843a4ab6eb0027af6f746d4db2))
+* filter wlroots logs via wlr_log_init and simplify target resolution ([0982b29](https://github.com/frostwm/frost/commit/0982b290b6b6954fb8c2ff3b7c7bcb43d7b3431d))
+
 ## [0.13.0](https://github.com/frostwm/frost/compare/v0.12.1...v0.13.0) (2026-12-11)
 
 
