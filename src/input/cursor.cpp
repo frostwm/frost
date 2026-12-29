@@ -520,7 +520,6 @@ namespace frost::input {
                 consume_button(event->button);
                 return;
             } else {
-                m_input.compositor().set_focused_output(nullptr);
                 if (window != nullptr) {
                     m_input.compositor().focus_window(window, false);
 
@@ -537,18 +536,24 @@ namespace frost::input {
                         return;
                     }
                 } else if (surface != nullptr) {
-                    if (auto* layer = Layer::try_from(root_popup_parent(surface)); layer && layer->is_focusable()) {
+                    auto* layer = Layer::try_from(root_popup_parent(surface));
+                    if (layer && layer->is_focusable()) {
                         m_input.compositor().set_focused_output(&layer->output());
                         m_input.compositor().focus_surface(layer->surface());
-                    } else if (auto* popup = m_input.compositor().find_popup(surface); popup && popup->wants_focus()) {
+                    } else if (layer && layer->layer() == ZWLR_LAYER_SHELL_V1_LAYER_BACKGROUND) {
+                        m_input.compositor().set_focused_output(nullptr);
+                        m_input.compositor().focus_window(m_input.compositor().focused_window(), false);
+                    } else if (auto* popup = m_input.compositor().find_popup(wlr_surface_get_root_surface(surface));
+                               popup && popup->wants_focus()) {
                         m_input.compositor().set_focused_output(
                             m_input.compositor().output_at(m_wlr_cursor->x, m_wlr_cursor->y));
                         popup->set_activated(true);
-                        m_input.compositor().focus_surface(surface);
+                        m_input.compositor().focus_surface(popup->surface());
                     } else {
                         m_input.compositor().focus_window(m_input.compositor().focused_window(), false);
                     }
                 } else {
+                    m_input.compositor().set_focused_output(nullptr);
                     m_input.compositor().focus_window(nullptr, false);
                 }
             }
