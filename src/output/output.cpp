@@ -386,9 +386,7 @@ namespace frost {
         const bool was_enabled = is_enabled();
         if (wlr_output_commit_state(m_wlr_output, event->state)) {
             if (was_enabled != is_enabled()) {
-                if (is_enabled()) {
-                    m_state = State::Enabled;
-                }
+                m_state = is_enabled() ? State::Enabled : State::DpmsOff;
                 m_compositor.on_output_enabled_changed(this);
                 return;
             }
