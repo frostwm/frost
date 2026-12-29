@@ -262,8 +262,17 @@ namespace frost::window {
     }
 
     void XWayland::on_request_activate() {
-        if (is_mapped()) {
+        if (!is_mapped() || is_activated()) {
+            return;
+        }
+        const Window* focused = m_compositor.focused_window();
+        const bool same_client = focused && focused->is_activated() && focused->is_xwayland() &&
+                                 ((m_surface->pid > 0 && focused->pid() == m_surface->pid) || parent() == focused ||
+                                  focused->parent() == this);
+        if (same_client) {
             m_compositor.focus_window(this, false);
+        } else {
+            set_urgent(true);
         }
     }
 
