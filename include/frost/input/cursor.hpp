@@ -99,6 +99,7 @@ namespace frost::input {
         void start_grab(Window* window, uint32_t button);
         void end_grab(bool commit = true);
         void toggle_grab_floating();
+        void consume_button(uint32_t button);
         [[nodiscard]] bool resolve_button_grab(int* ox = nullptr, int* oy = nullptr) const noexcept;
         void process_motion(uint32_t time_msec, bool from_motion = false);
 

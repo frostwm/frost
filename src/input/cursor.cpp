@@ -273,11 +273,20 @@ namespace frost::input {
         m_grab->start();
     }
 
+    void Cursor::consume_button(uint32_t button) {
+        if (!std::ranges::contains(m_consumed_buttons, button)) {
+            m_consumed_buttons.push_back(button);
+        }
+    }
+
     void Cursor::end_grab(bool commit) {
         if (!m_grab) {
             return;
         }
         auto grab = std::move(m_grab);
+        if (!commit) {
+            consume_button(grab->button());
+        }
         grab->end(commit);
         restore_default_cursor();
         update_focus();
@@ -422,9 +431,7 @@ namespace frost::input {
         if (m_input.compositor().has_pointer_modal()) {
             if (event->state == WL_POINTER_BUTTON_STATE_PRESSED) {
                 m_input.seat().notify_activity();
-                if (!std::ranges::contains(m_consumed_buttons, event->button)) {
-                    m_consumed_buttons.push_back(event->button);
-                }
+                consume_button(event->button);
                 m_input.compositor().handle_modal_button(event->button, m_wlr_cursor->x, m_wlr_cursor->y);
             } else if (m_input.seat().pointer_button_count() > 0) {
                 m_input.seat().notify_button(event->time_msec, event->button, event->state);
@@ -444,15 +451,22 @@ namespace frost::input {
                 end_grab();
                 return;
             }
-            if (event->state == WL_POINTER_BUTTON_STATE_PRESSED && event->button == btn_right &&
-                m_grab->button() == btn_left) {
-                toggle_grab_floating();
+            if (event->state == WL_POINTER_BUTTON_STATE_PRESSED) {
+                if (event->button != m_grab->button()) {
+                    consume_button(event->button);
+                }
+                if (event->button == btn_right && m_grab->button() == btn_left) {
+                    toggle_grab_floating();
+                }
             }
             return;
         }
 
         if (m_input.compositor().is_workspace_swiping()) {
             m_input.seat().notify_activity();
+            if (event->state == WL_POINTER_BUTTON_STATE_PRESSED) {
+                consume_button(event->button);
+            }
             return;
         }
 
@@ -503,9 +517,7 @@ namespace frost::input {
                 }
             } else if (is_outgoing_window(window ? window : Window::try_from(root_popup_parent(surface)))) {
                 m_input.seat().notify_activity();
-                if (!std::ranges::contains(m_consumed_buttons, event->button)) {
-                    m_consumed_buttons.push_back(event->button);
-                }
+                consume_button(event->button);
                 return;
             } else {
                 m_input.compositor().set_focused_output(nullptr);
