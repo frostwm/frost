@@ -39,6 +39,7 @@ namespace frost::input {
         wlr_pointer_constraints_v1* m_manager = nullptr;
         wlr_pointer_constraint_v1* m_candidate = nullptr;
         wlr_pointer_constraint_v1* m_active = nullptr;
+        const wlr_pointer_constraint_v1* m_destroying = nullptr;
         ListenerGroup m_listeners;
         ListenerGroup m_constraint_listeners;
     };

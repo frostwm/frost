@@ -92,6 +92,9 @@ namespace frost::input {
                                (wlr_surface_get_root_surface(surface) == wlr_surface_get_root_surface(kb_surface));
         auto* candidate =
             same_root ? wlr_pointer_constraints_v1_constraint_for_surface(m_manager, surface, seat.raw()) : nullptr;
+        if (candidate == m_destroying) {
+            candidate = nullptr;
+        }
 
         if (candidate != m_candidate) {
             m_constraint_listeners.clear();
@@ -267,13 +270,15 @@ namespace frost::input {
     }
 
     void PointerConstraints::on_destroy() {
+        auto* destroyed = std::exchange(m_candidate, nullptr);
         auto* active = std::exchange(m_active, nullptr);
-        m_candidate = nullptr;
         m_constraint_listeners.clear();
+        const auto* prev_destroying = std::exchange(m_destroying, destroyed);
         if (active) {
             warp_to_hint(active);
             m_input.cursor().update_focus();
         }
+        m_destroying = prev_destroying;
     }
 
 }
