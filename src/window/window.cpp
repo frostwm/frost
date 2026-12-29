@@ -781,6 +781,8 @@ namespace frost {
             if (clip) {
                 wlr_box combined{};
                 if (!wlr_box_intersection(&combined, &*clip, &*m_slide_clip)) {
+                    target->set_clip(wlr_box{});
+                    update_round_clip();
                     return;
                 }
                 clip = combined;

@@ -417,6 +417,9 @@ namespace frost::scene {
 
     [[nodiscard]] inline bool intersect_clip_box(const std::optional<wlr_box>& outer, const wlr_box& local, int ox,
                                                  int oy, std::optional<wlr_box>& out) noexcept {
+        if (local.width <= 0 || local.height <= 0) {
+            return false;
+        }
         wlr_box c = local;
         c.x += ox;
         c.y += oy;

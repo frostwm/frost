@@ -923,6 +923,21 @@ namespace frost {
             EXPECT_TRUE(zero_above_surf.frame_done_fired());
         }
 
+        TEST(SceneGraphTest, EmptyClipBlocksHitTestingAndIntersectsEmpty) {
+            scene::Tree root(nullptr, nullptr);
+            scene::Tree* branch = root.create_tree();
+            scene::Rect* rect = branch->create_rect(100, 100, k_opaque);
+            ASSERT_NE(rect, nullptr);
+
+            EXPECT_EQ(root.node_at(50.0, 50.0, nullptr, nullptr), rect);
+
+            branch->set_clip(wlr_box{});
+            EXPECT_EQ(root.node_at(50.0, 50.0, nullptr, nullptr), nullptr);
+
+            std::optional<wlr_box> out;
+            EXPECT_FALSE(scene::intersect_clip_box(std::nullopt, wlr_box{}, 10, 20, out));
+        }
+
     }
 
 }
