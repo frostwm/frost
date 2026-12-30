@@ -23,6 +23,11 @@ namespace frost::render {
         };
         constexpr std::string_view k_border_frag(k_border_frag_data, sizeof(k_border_frag_data));
 
+        constexpr char k_shadow_frag_data[] = {
+#embed "../../resources/shaders/shadow.frag"
+        };
+        constexpr std::string_view k_shadow_frag(k_shadow_frag_data, sizeof(k_shadow_frag_data));
+
         constexpr char k_tex_vert_data[] = {
 #embed "../../resources/shaders/tex.vert"
         };
@@ -182,6 +187,21 @@ namespace frost::render {
         m_border.u_inner_radius = glGetUniformLocation(m_border.program, "u_inner_radius");
         m_border.u_round_power = glGetUniformLocation(m_border.program, "u_round_power");
 
+        m_shadow.program = compile_program(k_rect_vert, k_shadow_frag, "", k_rounded_box);
+        if (m_shadow.program == 0) {
+            return false;
+        }
+        m_shadow.u_proj = glGetUniformLocation(m_shadow.program, "u_proj");
+        m_shadow.u_color = glGetUniformLocation(m_shadow.program, "u_color");
+        m_shadow.u_caster_center = glGetUniformLocation(m_shadow.program, "u_caster_center");
+        m_shadow.u_caster_half = glGetUniformLocation(m_shadow.program, "u_caster_half");
+        m_shadow.u_caster_radius = glGetUniformLocation(m_shadow.program, "u_caster_radius");
+        m_shadow.u_cutout_center = glGetUniformLocation(m_shadow.program, "u_cutout_center");
+        m_shadow.u_cutout_half = glGetUniformLocation(m_shadow.program, "u_cutout_half");
+        m_shadow.u_cutout_radius = glGetUniformLocation(m_shadow.program, "u_cutout_radius");
+        m_shadow.u_round_power = glGetUniformLocation(m_shadow.program, "u_round_power");
+        m_shadow.u_softness = glGetUniformLocation(m_shadow.program, "u_softness");
+
         if (!build_tex(m_tex_2d, "")) {
             return false;
         }
@@ -217,6 +237,7 @@ namespace frost::render {
         };
         release(m_rect);
         release(m_border);
+        release(m_shadow);
         release(m_tex_2d);
         release(m_tex_oes);
         release(m_output_encode);

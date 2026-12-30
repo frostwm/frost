@@ -550,6 +550,18 @@ namespace frost {
             closing->m_border.init(closing->m_tree);
         }
 
+        if (window.has_visible_shadow()) {
+            closing->m_shadow_active = window.is_activated();
+            closing->m_shadow.init(closing->m_tree);
+            if (!window.is_floating()) {
+                if (const Output* out = window.output(); out && out->is_enabled()) {
+                    if (const wlr_box out_box = out->layout_box(); out_box.width > 0 && out_box.height > 0) {
+                        closing->m_output_box = out_box;
+                    }
+                }
+            }
+        }
+
         const double initial_p = std::clamp(initial_progress, 0.0, 1.0);
         closing->apply_transform(initial_p);
         closing->m_spring.reset(initial_p, 0.0);
@@ -614,6 +626,17 @@ namespace frost {
         }
 
         m_border.update(scaled_w, scaled_h, m_border_width, m_border_color, opacity, radius, m_corner_power);
+        std::optional<wlr_box> shadow_clip;
+        if (m_output_box) {
+            shadow_clip = wlr_box{
+                .x = m_output_box->x - render_x,
+                .y = m_output_box->y - render_y,
+                .width = m_output_box->width,
+                .height = m_output_box->height,
+            };
+        }
+        m_shadow.update(scaled_w, scaled_h, m_border_width, opacity, m_shadow_active, radius, m_corner_power,
+                        shadow_clip ? &*shadow_clip : nullptr, scale);
     }
 
     void WindowAnimation::start_open(TimePoint now) noexcept {

@@ -29,6 +29,20 @@ namespace frost::render {
         GLint u_round_power = -1;
     };
 
+    struct ShadowProgram {
+        GLuint program = 0;
+        GLint u_proj = -1;
+        GLint u_color = -1;
+        GLint u_caster_center = -1;
+        GLint u_caster_half = -1;
+        GLint u_caster_radius = -1;
+        GLint u_cutout_center = -1;
+        GLint u_cutout_half = -1;
+        GLint u_cutout_radius = -1;
+        GLint u_round_power = -1;
+        GLint u_softness = -1;
+    };
+
     struct TexProgram {
         GLuint program = 0;
         GLint u_proj = -1;
@@ -70,6 +84,7 @@ namespace frost::render {
 
         [[nodiscard]] const RectProgram& rect() const noexcept { return m_rect; }
         [[nodiscard]] const BorderProgram& border() const noexcept { return m_border; }
+        [[nodiscard]] const ShadowProgram& shadow() const noexcept { return m_shadow; }
         [[nodiscard]] const TexProgram& tex_2d() const noexcept { return m_tex_2d; }
         [[nodiscard]] const TexProgram& tex_oes() const noexcept { return m_tex_oes; }
         [[nodiscard]] const OutputEncodeProgram& output_encode() const noexcept { return m_output_encode; }
@@ -82,6 +97,7 @@ namespace frost::render {
 
         RectProgram m_rect{};
         BorderProgram m_border{};
+        ShadowProgram m_shadow{};
         TexProgram m_tex_2d{};
         TexProgram m_tex_oes{};
         OutputEncodeProgram m_output_encode{};

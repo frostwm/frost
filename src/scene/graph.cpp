@@ -236,6 +236,22 @@ namespace frost::scene {
         }
     }
 
+    void Node::lower_to_bottom() noexcept {
+        if (!m_parent) {
+            return;
+        }
+        auto& siblings = m_parent->m_children;
+        auto it = std::ranges::find(siblings, this);
+        if (it == siblings.end() || it == siblings.begin()) {
+            return;
+        }
+        std::rotate(siblings.begin(), it, std::next(it));
+        bump_scene_generation(m_scene);
+        if (m_enabled) {
+            damage();
+        }
+    }
+
     void Node::place_below(Node* sibling) noexcept {
         if (!m_parent || !sibling || sibling == this || sibling->m_parent != m_parent) {
             return;
@@ -318,6 +334,10 @@ namespace frost::scene {
 
     Border* Tree::create_border() {
         return new Border(m_scene, this);
+    }
+
+    Shadow* Tree::create_shadow() {
+        return new Shadow(m_scene, this);
     }
 
     Buffer* Tree::create_buffer(wlr_buffer* buffer) {
@@ -629,6 +649,127 @@ namespace frost::scene {
         }
         m_clip = clip;
         if (m_enabled) {
+            damage();
+        }
+    }
+
+    void subtract_rounded_corners(pixman_region32_t* region, const wlr_box& box, float radius) noexcept {
+        if (radius <= 0.0f || box.width <= 0 || box.height <= 0) {
+            return;
+        }
+        const int r = std::min({static_cast<int>(std::ceil(radius)) + 1, box.width, box.height});
+        if (r <= 0) {
+            return;
+        }
+        const auto ur = static_cast<unsigned>(r);
+        PixmanRegion corners;
+        pixman_region32_union_rect(corners.get(), corners.get(), box.x, box.y, ur, ur);
+        pixman_region32_union_rect(corners.get(), corners.get(), box.x + box.width - r, box.y, ur, ur);
+        pixman_region32_union_rect(corners.get(), corners.get(), box.x, box.y + box.height - r, ur, ur);
+        pixman_region32_union_rect(corners.get(), corners.get(), box.x + box.width - r, box.y + box.height - r, ur, ur);
+        pixman_region32_subtract(region, region, corners.get());
+    }
+
+    void subtract_hollow_cutout(pixman_region32_t* region, const wlr_box& cutout, float radius) noexcept {
+        if (cutout.width <= 2 || cutout.height <= 2) {
+            return;
+        }
+        PixmanRegion hollow(cutout.x + 1, cutout.y + 1, cutout.width - 2, cutout.height - 2);
+        if (radius > 0.0f) {
+            subtract_rounded_corners(hollow.get(), cutout, radius);
+        }
+        pixman_region32_subtract(region, region, hollow.get());
+    }
+
+    Shadow::Shadow(Scene* scene, Tree* parent) noexcept : Node(NodeType::Shadow, scene, parent) {
+        m_accepts_input = false;
+    }
+
+    Shadow::~Shadow() {
+        if (m_enabled) {
+            damage();
+        }
+        emit_destroy();
+    }
+
+    void Shadow::damage_at(int ox, int oy) const noexcept {
+        if (!is_visible_geometry()) {
+            return;
+        }
+        wlr_box outer{};
+        if (!clipped_node_box(ox, oy, m_width, m_height, m_clip, outer)) {
+            return;
+        }
+        PixmanRegion reg(outer);
+        const wlr_box cut_world{
+            .x = ox + m_cutout_box.x,
+            .y = oy + m_cutout_box.y,
+            .width = m_cutout_box.width,
+            .height = m_cutout_box.height,
+        };
+        subtract_hollow_cutout(reg.get(), cut_world, m_cutout_radius);
+        int nrects = 0;
+        const pixman_box32_t* rects = pixman_region32_rectangles(reg.get(), &nrects);
+        for (int i = 0; i < nrects; ++i) {
+            const int w = rects[i].x2 - rects[i].x1;
+            const int h = rects[i].y2 - rects[i].y1;
+            if (w > 0 && h > 0) {
+                m_scene->damage_box({.x = rects[i].x1, .y = rects[i].y1, .width = w, .height = h});
+            }
+        }
+    }
+
+    void Shadow::expand_bounds(int origin_x, int origin_y, Bounds& bounds) const noexcept {
+        if (is_visible_geometry()) {
+            bounds.include(origin_x, origin_y, m_width, m_height);
+        }
+    }
+
+    Node* Shadow::hit_test(int /*origin_x*/, int /*origin_y*/, const std::optional<wlr_box>& /*clip_box*/,
+                           double /*lx*/, double /*ly*/, double* /*sx*/, double* /*sy*/) const noexcept {
+        return nullptr;
+    }
+
+    void Shadow::configure(const Config& cfg) noexcept {
+        const float cr = std::max(0.0f, cfg.caster_radius);
+        const float kr = std::max(0.0f, cfg.cutout_radius);
+        const float p = std::clamp(cfg.corner_power, 1.0f, 10.0f);
+        const float s = std::max(0.0f, cfg.softness);
+
+        const bool clip_same =
+            m_clip.has_value() == cfg.clip.has_value() && (!m_clip || wlr_box_equal(&*m_clip, &*cfg.clip));
+        const bool geom_same = m_x == cfg.x && m_y == cfg.y && m_width == cfg.width && m_height == cfg.height &&
+                               wlr_box_equal(&m_caster_box, &cfg.caster_box) &&
+                               wlr_box_equal(&m_cutout_box, &cfg.cutout_box) &&
+                               std::abs(m_caster_radius - cr) < 1e-3f && std::abs(m_cutout_radius - kr) < 1e-3f &&
+                               std::abs(m_corner_power - p) < 1e-3f && std::abs(m_softness - s) < 1e-3f && clip_same;
+        const bool color_same = (m_color == cfg.color);
+        if (geom_same && color_same) {
+            return;
+        }
+
+        const bool was_visible = is_visible_geometry();
+        const bool is_visible = cfg.width > 0 && cfg.height > 0 && cfg.caster_box.width > 0 &&
+                                cfg.caster_box.height > 0 && s > 0.0f && cfg.color[3] > 0.0f;
+
+        if (m_enabled && was_visible && (!geom_same || !is_visible)) {
+            damage();
+        }
+
+        m_x = cfg.x;
+        m_y = cfg.y;
+        m_width = cfg.width;
+        m_height = cfg.height;
+        m_caster_box = cfg.caster_box;
+        m_cutout_box = cfg.cutout_box;
+        m_caster_radius = cr;
+        m_cutout_radius = kr;
+        m_corner_power = p;
+        m_softness = s;
+        m_color = cfg.color;
+        m_clip = cfg.clip;
+
+        if (m_enabled && is_visible) {
             damage();
         }
     }

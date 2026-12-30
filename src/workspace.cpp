@@ -395,9 +395,13 @@ namespace frost {
             }
         }
 
+        const bool hides_unfocused = m_layout->hides_unfocused();
         for (Window* w : m_focus_stack) {
             if (!w->is_floating() && !w->is_fullscreen()) {
                 place(w);
+                if (hides_unfocused && w->is_tiled()) {
+                    w->update_borders();
+                }
             }
         }
 
@@ -445,6 +449,18 @@ namespace frost {
 
     bool Workspace::is_solitary() const noexcept {
         return m_layout->is_solitary(tiled_count());
+    }
+
+    bool Workspace::is_occluded_tiled(const Window* window) const noexcept {
+        if (!window || !window->is_tiled() || !m_layout->hides_unfocused()) {
+            return false;
+        }
+        for (const Window* w : m_focus_stack) {
+            if (w->is_tiled()) {
+                return w != window;
+            }
+        }
+        return false;
     }
 
     bool Workspace::can_tiled_resize() const noexcept {

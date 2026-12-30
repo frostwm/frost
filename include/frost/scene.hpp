@@ -26,6 +26,24 @@ namespace frost {
         scene::Border* m_node = nullptr;
     };
 
+    class Shadow {
+    public:
+        static constexpr int default_softness = 28;
+        static constexpr int default_offset_x = 0;
+        static constexpr int default_offset_y = 6;
+        static constexpr float active_alpha = 0.50f;
+        static constexpr float inactive_alpha = 0.30f;
+
+        void init(scene::Tree* parent) noexcept;
+        void update(int w, int h, int bw, float opacity, bool active, float corner_radius = 0.0f,
+                    float corner_power = 2.0f, const wlr_box* clip = nullptr, double scale = 1.0) noexcept;
+        void hide() noexcept;
+        [[nodiscard]] bool is_enabled() const noexcept { return m_node && m_node->enabled(); }
+
+    private:
+        scene::Shadow* m_node = nullptr;
+    };
+
     class Scene {
     public:
         Scene(wl_display* display, wlr_output_layout* output_layout, bool supports_output_color_transform = true);

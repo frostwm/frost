@@ -3,6 +3,9 @@
 #include "frost/output.hpp"
 #include "frost/window.hpp"
 
+#include <algorithm>
+#include <cmath>
+
 namespace frost {
 
     void Border::init(scene::Tree* parent) noexcept {
@@ -49,6 +52,94 @@ namespace frost {
     }
 
     void Border::hide() noexcept {
+        if (m_node) {
+            m_node->set_enabled(false);
+        }
+    }
+
+    void Shadow::init(scene::Tree* parent) noexcept {
+        m_node = parent->create_shadow();
+        m_node->set_enabled(false);
+    }
+
+    void Shadow::update(int w, int h, int bw, float opacity, bool active, float corner_radius, float corner_power,
+                        const wlr_box* clip, double scale) noexcept {
+        if (!m_node || w <= 0 || h <= 0 || opacity <= 0.0f || scale <= 0.0) {
+            hide();
+            return;
+        }
+
+        const int border_w = std::max(0, bw);
+        const float softness = std::max(1.0f, static_cast<float>(default_softness * scale));
+        const int pad = static_cast<int>(std::ceil(softness));
+        const int off_x = static_cast<int>(std::round(default_offset_x * scale));
+        const int off_y = static_cast<int>(std::round(default_offset_y * scale));
+
+        const wlr_box caster{
+            .x = -border_w + off_x,
+            .y = -border_w + off_y,
+            .width = w + (2 * border_w),
+            .height = h + (2 * border_w),
+        };
+        const wlr_box cutout{.x = 0, .y = 0, .width = w, .height = h};
+        const wlr_box outer{
+            .x = caster.x - pad,
+            .y = caster.y - pad,
+            .width = caster.width + (2 * pad),
+            .height = caster.height + (2 * pad),
+        };
+
+        std::optional<wlr_box> local_clip;
+        if (clip) {
+            wlr_box vis{};
+            if (!wlr_box_intersection(&vis, &outer, clip)) {
+                hide();
+                return;
+            }
+            if (!wlr_box_equal(&vis, &outer)) {
+                local_clip = wlr_box{
+                    .x = vis.x - outer.x,
+                    .y = vis.y - outer.y,
+                    .width = vis.width,
+                    .height = vis.height,
+                };
+            }
+        }
+
+        const wlr_box local_caster{
+            .x = caster.x - outer.x,
+            .y = caster.y - outer.y,
+            .width = caster.width,
+            .height = caster.height,
+        };
+        const wlr_box local_cutout{
+            .x = cutout.x - outer.x,
+            .y = cutout.y - outer.y,
+            .width = cutout.width,
+            .height = cutout.height,
+        };
+        const float caster_radius = (corner_radius > 0.0f) ? (corner_radius + static_cast<float>(border_w)) : 0.0f;
+        const float a = (active ? active_alpha : inactive_alpha) * opacity;
+
+        m_node->configure(scene::Shadow::Config{
+            .x = outer.x,
+            .y = outer.y,
+            .width = outer.width,
+            .height = outer.height,
+            .caster_box = local_caster,
+            .caster_radius = caster_radius,
+            .cutout_box = local_cutout,
+            .cutout_radius = corner_radius,
+            .corner_power = corner_power,
+            .softness = softness,
+            .color = {0.0f, 0.0f, 0.0f, a},
+            .clip = local_clip,
+        });
+        m_node->lower_to_bottom();
+        m_node->set_enabled(true);
+    }
+
+    void Shadow::hide() noexcept {
         if (m_node) {
             m_node->set_enabled(false);
         }

@@ -55,6 +55,7 @@ namespace frost {
         [[nodiscard]] Window* window_in_direction(Direction direction) const;
         [[nodiscard]] wlr_box next_tile_box() const;
         [[nodiscard]] bool is_solitary() const noexcept;
+        [[nodiscard]] bool is_occluded_tiled(const Window* window) const noexcept;
         [[nodiscard]] size_t tiled_count() const noexcept;
 
         [[nodiscard]] bool has_closing_animations() const noexcept { return !m_closing_windows.empty(); }

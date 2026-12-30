@@ -14,19 +14,23 @@ namespace frost::scene {
         enum class Kind : uint8_t {
             Rect,
             Border,
+            Shadow,
             Buffer,
         };
 
         Kind kind = Kind::Rect;
         const Rect* rect = nullptr;
         const Border* border = nullptr;
+        const Shadow* shadow = nullptr;
         Buffer* buffer = nullptr;
         wlr_texture* texture = nullptr;
         wlr_box dst_box{};
+        wlr_box caster_box{};
         wlr_box inner_box{};
         float outer_radius = 0.0f;
         float inner_radius = 0.0f;
         float corner_power = 2.0f;
+        float shadow_softness = 0.0f;
         wlr_fbox src_box{};
         std::optional<wlr_box> clip_phys;
         std::optional<render::RoundClip> round_clip;
@@ -125,24 +129,6 @@ namespace frost::scene {
             return !rem.not_empty();
         }
 
-        void subtract_rounded_corners(pixman_region32_t* region, const wlr_box& box, float radius) noexcept {
-            if (radius <= 0.0f || box.width <= 0 || box.height <= 0) {
-                return;
-            }
-            const int r = std::min({static_cast<int>(std::ceil(radius)) + 1, box.width, box.height});
-            if (r <= 0) {
-                return;
-            }
-            const auto ur = static_cast<unsigned>(r);
-            PixmanRegion corners;
-            pixman_region32_union_rect(corners.get(), corners.get(), box.x, box.y, ur, ur);
-            pixman_region32_union_rect(corners.get(), corners.get(), box.x + box.width - r, box.y, ur, ur);
-            pixman_region32_union_rect(corners.get(), corners.get(), box.x, box.y + box.height - r, ur, ur);
-            pixman_region32_union_rect(corners.get(), corners.get(), box.x + box.width - r, box.y + box.height - r, ur,
-                                       ur);
-            pixman_region32_subtract(region, region, corners.get());
-        }
-
         [[nodiscard]] wlr_box round_clip_bounds(const RoundClip& rc) noexcept {
             wlr_box bounds = rc.box;
             if (rc.border_overlap) {
@@ -213,11 +199,11 @@ namespace frost::scene {
             return wlr_box_intersection(&vis, &lbox, &out_box);
         }
 
-        template <typename OnRect, typename OnBorder, typename OnBuffer>
+        template <typename OnRect, typename OnBorder, typename OnShadow, typename OnBuffer>
         void walk_visible_nodes(const Tree* tree, int origin_x, int origin_y, const std::optional<wlr_box>& clip_box,
                                 const std::optional<RoundClip>& round_clip, const wlr_box& out_box,
                                 wlr_output* sync_enter_output, const OnRect& on_rect, const OnBorder& on_border,
-                                const OnBuffer& on_buffer) {
+                                const OnShadow& on_shadow, const OnBuffer& on_buffer) {
             std::optional<wlr_box> eff_clip = clip_box;
             if (tree->clip() && !intersect_clip_box(eff_clip, *tree->clip(), origin_x, origin_y, eff_clip)) {
                 if (sync_enter_output) {
@@ -250,7 +236,7 @@ namespace frost::scene {
 
                 if (child->type() == NodeType::Tree) {
                     walk_visible_nodes(static_cast<const Tree*>(child), cx, cy, eff_clip, eff_round, out_box,
-                                       sync_enter_output, on_rect, on_border, on_buffer);
+                                       sync_enter_output, on_rect, on_border, on_shadow, on_buffer);
                 } else if (child->type() == NodeType::Rect) {
                     const auto* r = static_cast<const Rect*>(child);
                     if (r->width() <= 0 || r->height() <= 0 || r->color()[3] <= 0.0f) {
@@ -279,6 +265,18 @@ namespace frost::scene {
                         continue;
                     }
                     on_border(b, full_lbox, vis);
+                } else if (child->type() == NodeType::Shadow) {
+                    const auto* s = static_cast<const Shadow*>(child);
+                    if (s->width() <= 0 || s->height() <= 0 || s->caster_box().width <= 0 ||
+                        s->caster_box().height <= 0 || s->softness() <= 0.0f || s->color()[3] <= 0.0f) {
+                        continue;
+                    }
+                    const wlr_box full_lbox{.x = cx, .y = cy, .width = s->width(), .height = s->height()};
+                    wlr_box vis{};
+                    if (!clip_box_to_output(full_lbox, eff_clip, s->clip(), out_box, vis)) {
+                        continue;
+                    }
+                    on_shadow(s, full_lbox, vis);
                 } else if (child->type() == NodeType::Buffer) {
                     auto* b = static_cast<Buffer*>(child);
                     const int bw = b->effective_width();
@@ -400,6 +398,52 @@ namespace frost::scene {
                 }
             };
 
+            auto on_shadow = [&](const Shadow* s, const wlr_box& full_lbox, const wlr_box& vis) {
+                const wlr_box full_local{
+                    .x = full_lbox.x - out_box.x,
+                    .y = full_lbox.y - out_box.y,
+                    .width = full_lbox.width,
+                    .height = full_lbox.height,
+                };
+                const wlr_box& cb = s->caster_box();
+                const wlr_box caster_local{
+                    .x = full_local.x + cb.x,
+                    .y = full_local.y + cb.y,
+                    .width = cb.width,
+                    .height = cb.height,
+                };
+                const wlr_box& kb = s->cutout_box();
+                const wlr_box cutout_local{
+                    .x = full_local.x + kb.x,
+                    .y = full_local.y + kb.y,
+                    .width = kb.width,
+                    .height = kb.height,
+                };
+
+                RenderItem& item = out_items.emplace_back();
+                item.kind = RenderItem::Kind::Shadow;
+                item.shadow = s;
+                item.dst_box = logical_to_phys_box(full_local, scale, transform, eff_px_w, eff_px_h);
+                item.caster_box = logical_to_phys_box(caster_local, scale, transform, eff_px_w, eff_px_h);
+                if (cutout_local.width > 0 && cutout_local.height > 0) {
+                    item.inner_box = logical_to_phys_box(cutout_local, scale, transform, eff_px_w, eff_px_h);
+                }
+                item.outer_radius = s->caster_radius() * scale;
+                item.inner_radius = s->cutout_radius() * scale;
+                item.corner_power = s->corner_power();
+                item.shadow_softness = s->softness() * scale;
+                if (!wlr_box_equal(&vis, &full_lbox)) {
+                    const wlr_box vis_local{
+                        .x = vis.x - out_box.x,
+                        .y = vis.y - out_box.y,
+                        .width = vis.width,
+                        .height = vis.height,
+                    };
+                    item.clip_phys = logical_to_phys_box(vis_local, scale, transform, eff_px_w, eff_px_h);
+                    item.clipped = true;
+                }
+            };
+
             auto on_buffer = [&](Buffer* b, const wlr_box& full_lbox, const wlr_box& vis, bool clipped,
                                  const std::optional<RoundClip>& eff_round) {
                 if (b->opacity() <= 0.0f) {
@@ -474,7 +518,8 @@ namespace frost::scene {
                 }
             };
 
-            walk_visible_nodes(tree, 0, 0, std::nullopt, std::nullopt, out_box, wlr_out, on_rect, on_border, on_buffer);
+            walk_visible_nodes(tree, 0, 0, std::nullopt, std::nullopt, out_box, wlr_out, on_rect, on_border, on_shadow,
+                               on_buffer);
         }
 
         [[nodiscard]] PixmanRegion compute_visible_damage_and_frame_done(
@@ -525,14 +570,8 @@ namespace frost::scene {
                 if (need_damage && (item.kind != RenderItem::Kind::Buffer || item.texture) && clip_box.width > 0 &&
                     clip_box.height > 0) {
                     PixmanRegion item_bounds(clip_box);
-                    if (item.kind == RenderItem::Kind::Border && item.inner_box.width > 2 &&
-                        item.inner_box.height > 2) {
-                        PixmanRegion hollow(item.inner_box.x + 1, item.inner_box.y + 1, item.inner_box.width - 2,
-                                            item.inner_box.height - 2);
-                        if (item.inner_radius > 0.0f) {
-                            subtract_rounded_corners(hollow.get(), item.inner_box, item.inner_radius);
-                        }
-                        pixman_region32_subtract(item_bounds.get(), item_bounds.get(), hollow.get());
+                    if (item.kind == RenderItem::Kind::Border || item.kind == RenderItem::Kind::Shadow) {
+                        subtract_hollow_cutout(item_bounds.get(), item.inner_box, item.inner_radius);
                     }
                     pixman_region32_intersect(item.visible_damage.get(), remaining.get(), item_bounds.get());
                 }
@@ -566,6 +605,7 @@ namespace frost::scene {
             };
 
             auto on_border = [](const Border* /*b*/, const wlr_box& /*full_lbox*/, const wlr_box& /*vis*/) {};
+            auto on_shadow = [](const Shadow* /*s*/, const wlr_box& /*full_lbox*/, const wlr_box& /*vis*/) {};
 
             auto on_buffer = [&](const Buffer* b, const wlr_box& full_lbox, const wlr_box& vis, bool /*clipped*/,
                                  const std::optional<RoundClip>& eff_round) {
@@ -579,7 +619,8 @@ namespace frost::scene {
                 });
             };
 
-            walk_visible_nodes(tree, 0, 0, std::nullopt, std::nullopt, out_box, nullptr, on_rect, on_border, on_buffer);
+            walk_visible_nodes(tree, 0, 0, std::nullopt, std::nullopt, out_box, nullptr, on_rect, on_border, on_shadow,
+                               on_buffer);
         }
 
         constexpr float k_pq_sdr_luminance_mult = 10000.0f / 203.0f;
@@ -1035,6 +1076,22 @@ namespace frost::scene {
                         .power = item.corner_power,
                     };
                     frost_pass->add_border(bopts);
+                }
+            } else if (item.kind == RenderItem::Kind::Shadow && item.shadow) {
+                const auto& c = item.shadow->color();
+                if (frost_pass) {
+                    const render::ShadowOptions sopts{
+                        .outer_box = item.dst_box,
+                        .caster_box = item.caster_box,
+                        .cutout_box = item.inner_box,
+                        .color = {.r = c[0], .g = c[1], .b = c[2], .a = c[3]},
+                        .clip = item.visible_damage.get(),
+                        .caster_radius = item.outer_radius,
+                        .cutout_radius = item.inner_radius,
+                        .power = item.corner_power,
+                        .softness = item.shadow_softness,
+                    };
+                    frost_pass->add_shadow(sopts);
                 }
             } else if (item.kind == RenderItem::Kind::Rect && item.rect) {
                 const auto& c = item.rect->color();

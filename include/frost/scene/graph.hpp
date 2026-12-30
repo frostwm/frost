@@ -20,6 +20,7 @@ namespace frost::scene {
     class Tree;
     class Rect;
     class Border;
+    class Shadow;
     class Buffer;
     class SceneOutput;
     struct RenderItem;
@@ -36,6 +37,7 @@ namespace frost::scene {
         Tree,
         Rect,
         Border,
+        Shadow,
         Buffer,
     };
 
@@ -73,6 +75,7 @@ namespace frost::scene {
         void set_accepts_input(bool accepts) noexcept { m_accepts_input = accepts; }
         void reparent(Tree* new_parent) noexcept;
         void raise_to_top() noexcept;
+        void lower_to_bottom() noexcept;
         void place_below(Node* sibling) noexcept;
         [[nodiscard]] bool coords(int& lx, int& ly) const noexcept;
         void damage() const noexcept;
@@ -135,6 +138,7 @@ namespace frost::scene {
         [[nodiscard]] Tree* create_tree();
         [[nodiscard]] Rect* create_rect(int w, int h, const std::array<float, 4>& color);
         [[nodiscard]] Border* create_border();
+        [[nodiscard]] Shadow* create_shadow();
         [[nodiscard]] Buffer* create_buffer(wlr_buffer* buffer);
 
         template <typename Fn>
@@ -237,6 +241,68 @@ namespace frost::scene {
         int m_border_width = 0;
         float m_corner_radius = 0.0f;
         float m_corner_power = 2.0f;
+        std::optional<wlr_box> m_clip;
+    };
+
+    class Shadow final : public Node {
+    public:
+        struct Config {
+            int x = 0;
+            int y = 0;
+            int width = 0;
+            int height = 0;
+            wlr_box caster_box{};
+            float caster_radius = 0.0f;
+            wlr_box cutout_box{};
+            float cutout_radius = 0.0f;
+            float corner_power = 2.0f;
+            float softness = 0.0f;
+            std::array<float, 4> color{0.0f, 0.0f, 0.0f, 0.0f};
+            std::optional<wlr_box> clip;
+        };
+
+        Shadow(Scene* scene, Tree* parent) noexcept;
+        ~Shadow() override;
+
+        Shadow(const Shadow&) = delete;
+        Shadow& operator=(const Shadow&) = delete;
+        Shadow(Shadow&&) = delete;
+        Shadow& operator=(Shadow&&) = delete;
+
+        [[nodiscard]] int width() const noexcept { return m_width; }
+        [[nodiscard]] int height() const noexcept { return m_height; }
+        [[nodiscard]] const std::array<float, 4>& color() const noexcept { return m_color; }
+        [[nodiscard]] const wlr_box& caster_box() const noexcept { return m_caster_box; }
+        [[nodiscard]] const wlr_box& cutout_box() const noexcept { return m_cutout_box; }
+        [[nodiscard]] float caster_radius() const noexcept { return m_caster_radius; }
+        [[nodiscard]] float cutout_radius() const noexcept { return m_cutout_radius; }
+        [[nodiscard]] float corner_power() const noexcept { return m_corner_power; }
+        [[nodiscard]] float softness() const noexcept { return m_softness; }
+        [[nodiscard]] const std::optional<wlr_box>& clip() const noexcept { return m_clip; }
+
+        void configure(const Config& cfg) noexcept;
+
+    protected:
+        void damage_at(int ox, int oy) const noexcept override;
+        void expand_bounds(int origin_x, int origin_y, Bounds& bounds) const noexcept override;
+        [[nodiscard]] Node* hit_test(int origin_x, int origin_y, const std::optional<wlr_box>& clip_box, double lx,
+                                     double ly, double* sx, double* sy) const noexcept override;
+
+    private:
+        [[nodiscard]] bool is_visible_geometry() const noexcept {
+            return m_width > 0 && m_height > 0 && m_caster_box.width > 0 && m_caster_box.height > 0 &&
+                   m_softness > 0.0f && m_color[3] > 0.0f;
+        }
+
+        int m_width = 0;
+        int m_height = 0;
+        std::array<float, 4> m_color{0.0f, 0.0f, 0.0f, 0.0f};
+        wlr_box m_caster_box{};
+        wlr_box m_cutout_box{};
+        float m_caster_radius = 0.0f;
+        float m_cutout_radius = 0.0f;
+        float m_corner_power = 2.0f;
+        float m_softness = 0.0f;
         std::optional<wlr_box> m_clip;
     };
 
@@ -434,6 +500,9 @@ namespace frost::scene {
         out = inter;
         return true;
     }
+
+    void subtract_rounded_corners(pixman_region32_t* region, const wlr_box& box, float radius) noexcept;
+    void subtract_hollow_cutout(pixman_region32_t* region, const wlr_box& cutout, float radius) noexcept;
 
     Tree* create_subsurface_tree(Tree* parent, wlr_surface* surface);
     [[nodiscard]] Tree* create_xdg_surface(Tree* parent, wlr_xdg_surface* xdg_surface,

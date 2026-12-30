@@ -203,6 +203,26 @@ namespace frost::render {
             return round_clip && round_clip->radius > 0.0f && round_clip->box.width > 0 && round_clip->box.height > 0;
         }
 
+        struct RoundedBoxMetrics {
+            float cx = 0.0f;
+            float cy = 0.0f;
+            float hw = 0.0f;
+            float hh = 0.0f;
+            float radius = 0.0f;
+        };
+
+        [[nodiscard]] RoundedBoxMetrics make_rounded_box_metrics(const wlr_box& box, float radius) noexcept {
+            const float hw = std::max(0.0f, static_cast<float>(box.width) * 0.5f);
+            const float hh = std::max(0.0f, static_cast<float>(box.height) * 0.5f);
+            return {
+                .cx = static_cast<float>(box.x) + hw,
+                .cy = static_cast<float>(box.y) + hh,
+                .hw = hw,
+                .hh = hh,
+                .radius = std::clamp(radius, 0.0f, std::min(hw, hh)),
+            };
+        }
+
         void upload_round_clip_uniforms(GLint u_center, GLint u_half, GLint u_radius, GLint u_power,
                                         const RoundClip* round_clip) noexcept {
             if (!is_round_clip_active(round_clip)) {
@@ -418,28 +438,70 @@ namespace frost::render {
 
         const auto [r, g, b, a] = to_pass_color(options.color, use_linear);
 
-        const float out_hw = static_cast<float>(options.outer_box.width) * 0.5f;
-        const float out_hh = static_cast<float>(options.outer_box.height) * 0.5f;
-        const float out_cx = static_cast<float>(options.outer_box.x) + out_hw;
-        const float out_cy = static_cast<float>(options.outer_box.y) + out_hh;
-        const float out_rad = std::clamp(options.outer_radius, 0.0f, std::min(out_hw, out_hh));
-
-        const float in_hw = std::max(0.0f, static_cast<float>(options.inner_box.width) * 0.5f);
-        const float in_hh = std::max(0.0f, static_cast<float>(options.inner_box.height) * 0.5f);
-        const float in_cx = static_cast<float>(options.inner_box.x) + in_hw;
-        const float in_cy = static_cast<float>(options.inner_box.y) + in_hh;
-        const float in_rad = std::clamp(options.inner_radius, 0.0f, std::min(in_hw, in_hh));
+        const RoundedBoxMetrics outer = make_rounded_box_metrics(options.outer_box, options.outer_radius);
+        const RoundedBoxMetrics inner = make_rounded_box_metrics(options.inner_box, options.inner_radius);
 
         const Mat3 proj = build_dst_proj(options.outer_box, width, height);
         glUniformMatrix3fv(prog.u_proj, 1, GL_FALSE, proj.data());
         glUniform4f(prog.u_color, r, g, b, a);
-        glUniform2f(prog.u_outer_center, out_cx, out_cy);
-        glUniform2f(prog.u_outer_half, out_hw, out_hh);
-        glUniform1f(prog.u_outer_radius, out_rad);
-        glUniform2f(prog.u_inner_center, in_cx, in_cy);
-        glUniform2f(prog.u_inner_half, in_hw, in_hh);
-        glUniform1f(prog.u_inner_radius, in_rad);
+        glUniform2f(prog.u_outer_center, outer.cx, outer.cy);
+        glUniform2f(prog.u_outer_half, outer.hw, outer.hh);
+        glUniform1f(prog.u_outer_radius, outer.radius);
+        glUniform2f(prog.u_inner_center, inner.cx, inner.cy);
+        glUniform2f(prog.u_inner_half, inner.hw, inner.hh);
+        glUniform1f(prog.u_inner_radius, inner.radius);
         glUniform1f(prog.u_round_power, std::clamp(options.power, 1.0f, 10.0f));
+
+        draw_clipped(*renderer, options.clip, width, height);
+        if (use_linear) {
+            pixman_region32_union(dirty.get(), dirty.get(), draw_region.get());
+        }
+    }
+
+    void Pass::add_shadow(const ShadowOptions& options) {
+        if (failed || !renderer || !target) {
+            return;
+        }
+        if (options.outer_box.width <= 0 || options.outer_box.height <= 0 || options.caster_box.width <= 0 ||
+            options.caster_box.height <= 0 || options.color.a <= 0.0f || options.softness <= 0.0f) {
+            return;
+        }
+
+        const auto& prog = renderer->shaders().shadow();
+        if (prog.program == 0) {
+            return;
+        }
+
+        PixmanRegion draw_region;
+        if (!prepare_draw_region(use_linear, options.outer_box, options.clip, width, height, draw_region)) {
+            return;
+        }
+
+        renderer->bind_fbo(use_linear ? target->linear_fbo : target->fbo);
+        if (use_linear) {
+            clear_uncovered_linear(*renderer, dirty, draw_region);
+        }
+        renderer->set_viewport(width, height);
+        renderer->bind_vao(renderer->quad_vao());
+        renderer->use_program(prog.program);
+        renderer->set_blend(true);
+
+        const auto [r, g, b, a] = to_pass_color(options.color, use_linear);
+
+        const RoundedBoxMetrics caster = make_rounded_box_metrics(options.caster_box, options.caster_radius);
+        const RoundedBoxMetrics cutout = make_rounded_box_metrics(options.cutout_box, options.cutout_radius);
+
+        const Mat3 proj = build_dst_proj(options.outer_box, width, height);
+        glUniformMatrix3fv(prog.u_proj, 1, GL_FALSE, proj.data());
+        glUniform4f(prog.u_color, r, g, b, a);
+        glUniform2f(prog.u_caster_center, caster.cx, caster.cy);
+        glUniform2f(prog.u_caster_half, caster.hw, caster.hh);
+        glUniform1f(prog.u_caster_radius, caster.radius);
+        glUniform2f(prog.u_cutout_center, cutout.cx, cutout.cy);
+        glUniform2f(prog.u_cutout_half, cutout.hw, cutout.hh);
+        glUniform1f(prog.u_cutout_radius, cutout.radius);
+        glUniform1f(prog.u_round_power, std::clamp(options.power, 1.0f, 10.0f));
+        glUniform1f(prog.u_softness, options.softness);
 
         draw_clipped(*renderer, options.clip, width, height);
         if (use_linear) {

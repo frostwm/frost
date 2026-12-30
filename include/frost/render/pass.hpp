@@ -29,6 +29,18 @@ namespace frost::render {
         float power = 2.0f;
     };
 
+    struct ShadowOptions {
+        wlr_box outer_box{};
+        wlr_box caster_box{};
+        wlr_box cutout_box{};
+        wlr_render_color color{};
+        const pixman_region32_t* clip = nullptr;
+        float caster_radius = 0.0f;
+        float cutout_radius = 0.0f;
+        float power = 2.0f;
+        float softness = 0.0f;
+    };
+
     struct TexQuadParams {
         const std::array<float, 9>* proj = nullptr;
         const std::array<float, 9>* tex_proj = nullptr;
@@ -75,6 +87,7 @@ namespace frost::render {
 
         void add_rect(const wlr_render_rect_options& options, const RoundClip* round_clip = nullptr);
         void add_border(const BorderOptions& options);
+        void add_shadow(const ShadowOptions& options);
         void add_texture(const wlr_render_texture_options& options, const RoundClip* round_clip = nullptr);
         bool submit();
     };

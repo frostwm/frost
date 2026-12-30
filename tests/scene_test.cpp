@@ -143,6 +143,26 @@ namespace frost {
             EXPECT_EQ(root.children()[1], a);
             EXPECT_EQ(root.children()[2], c);
 
+            c->lower_to_bottom();
+            EXPECT_EQ(root.children()[0], c);
+            EXPECT_EQ(root.children()[1], b);
+            EXPECT_EQ(root.children()[2], a);
+
+            c->lower_to_bottom();
+            EXPECT_EQ(root.children()[0], c);
+            EXPECT_EQ(root.children()[1], b);
+            EXPECT_EQ(root.children()[2], a);
+
+            a->place_below(c);
+            c->raise_to_top();
+            EXPECT_EQ(root.children()[0], a);
+            EXPECT_EQ(root.children()[1], b);
+            EXPECT_EQ(root.children()[2], c);
+            b->lower_to_bottom();
+            EXPECT_EQ(root.children()[0], b);
+            EXPECT_EQ(root.children()[1], a);
+            EXPECT_EQ(root.children()[2], c);
+
             scene::Tree other(nullptr, nullptr);
             scene::Rect* foreign = other.create_rect(10, 10, k_opaque);
             a->place_below(a);
@@ -483,6 +503,107 @@ namespace frost {
             EXPECT_TRUE(border_node->enabled());
             border.update(200, 100, 4, color, 0.0f, 0.0f, 2.0f, nullptr);
             EXPECT_FALSE(border_node->enabled());
+        }
+
+        TEST(ShadowTest, UpdatePositionsClipsLowersToBottomAndNeverHits) {
+            scene::Tree root(nullptr, nullptr);
+            scene::Rect* content = root.create_rect(200, 100, k_opaque);
+
+            Shadow shadow;
+            shadow.init(&root);
+            ASSERT_EQ(root.children().size(), 2U);
+            ASSERT_EQ(root.children().back()->type(), scene::NodeType::Shadow);
+            auto* shadow_node = static_cast<scene::Shadow*>(root.children().back());
+            EXPECT_FALSE(shadow_node->enabled());
+            EXPECT_FALSE(shadow_node->accepts_input());
+
+            const wlr_box clip{.x = -10, .y = 0, .width = 120, .height = 110};
+            shadow.update(200, 100, 4, 0.5f, true, 8.0f, 2.5f, &clip, 1.0);
+
+            constexpr int softness = Shadow::default_softness;
+            constexpr int off_x = Shadow::default_offset_x;
+            constexpr int off_y = Shadow::default_offset_y;
+
+            EXPECT_TRUE(shadow_node->enabled());
+            EXPECT_EQ(root.children().front(), shadow_node);
+            EXPECT_EQ(root.children().back(), content);
+            EXPECT_EQ(shadow_node->x(), -4 - softness + off_x);
+            EXPECT_EQ(shadow_node->y(), -4 - softness + off_y);
+            EXPECT_EQ(shadow_node->width(), 208 + (softness * 2));
+            EXPECT_EQ(shadow_node->height(), 108 + (softness * 2));
+            EXPECT_EQ(shadow_node->caster_box().x, softness);
+            EXPECT_EQ(shadow_node->caster_box().y, softness);
+            EXPECT_EQ(shadow_node->caster_box().width, 208);
+            EXPECT_EQ(shadow_node->caster_box().height, 108);
+            EXPECT_EQ(shadow_node->cutout_box().x, softness + 4 - off_x);
+            EXPECT_EQ(shadow_node->cutout_box().y, softness + 4 - off_y);
+            EXPECT_EQ(shadow_node->cutout_box().width, 200);
+            EXPECT_EQ(shadow_node->cutout_box().height, 100);
+            EXPECT_FLOAT_EQ(shadow_node->softness(), static_cast<float>(softness));
+            EXPECT_FLOAT_EQ(shadow_node->caster_radius(), 12.0f);
+            EXPECT_FLOAT_EQ(shadow_node->cutout_radius(), 8.0f);
+            EXPECT_FLOAT_EQ(shadow_node->corner_power(), 2.5f);
+            EXPECT_FLOAT_EQ(shadow_node->color()[3], Shadow::active_alpha * 0.5f);
+
+            const auto& local_clip = shadow_node->clip();
+            if (!local_clip) {
+                FAIL() << "expected shadow clip to be set";
+            }
+            EXPECT_EQ(local_clip->x, -10 - shadow_node->x());
+            EXPECT_EQ(local_clip->y, -shadow_node->y());
+            EXPECT_EQ(local_clip->width, 120);
+            EXPECT_EQ(local_clip->height, 110);
+
+            EXPECT_EQ(root.node_at(-5.0, 50.0, nullptr, nullptr), nullptr);
+            EXPECT_EQ(root.node_at(50.0, 50.0, nullptr, nullptr), content);
+
+            shadow.update(200, 100, 0, 1.0f, false, 10.0f, 2.0f, nullptr, 0.5);
+            EXPECT_TRUE(shadow_node->enabled());
+            EXPECT_FLOAT_EQ(shadow_node->color()[3], Shadow::inactive_alpha);
+            EXPECT_FLOAT_EQ(shadow_node->softness(), static_cast<float>(softness) * 0.5f);
+            EXPECT_FLOAT_EQ(shadow_node->caster_radius(), 10.0f);
+            EXPECT_FLOAT_EQ(shadow_node->cutout_radius(), 10.0f);
+            EXPECT_FALSE(shadow_node->clip().has_value());
+
+            const wlr_box enclosing_clip{.x = -100, .y = -100, .width = 500, .height = 400};
+            shadow.update(200, 100, 0, 1.0f, false, 10.0f, 2.0f, &enclosing_clip, 0.5);
+            EXPECT_TRUE(shadow_node->enabled());
+            EXPECT_FALSE(shadow_node->clip().has_value());
+        }
+
+        TEST(ShadowTest, HideAndInvalidInputsDisableShadow) {
+            scene::Tree root(nullptr, nullptr);
+            Shadow shadow;
+            shadow.init(&root);
+            ASSERT_EQ(root.children().size(), 1U);
+            ASSERT_EQ(root.children().back()->type(), scene::NodeType::Shadow);
+            auto* shadow_node = static_cast<scene::Shadow*>(root.children().back());
+
+            shadow.update(200, 100, 2, 1.0f, true);
+            EXPECT_TRUE(shadow_node->enabled());
+            shadow.hide();
+            EXPECT_FALSE(shadow_node->enabled());
+
+            shadow.update(200, 100, 2, 1.0f, true);
+            EXPECT_TRUE(shadow_node->enabled());
+            const wlr_box disjoint{.x = 500, .y = 500, .width = 10, .height = 10};
+            shadow.update(200, 100, 2, 1.0f, true, 0.0f, 2.0f, &disjoint);
+            EXPECT_FALSE(shadow_node->enabled());
+
+            shadow.update(200, 100, 2, 1.0f, true);
+            EXPECT_TRUE(shadow_node->enabled());
+            shadow.update(0, 100, 2, 1.0f, true);
+            EXPECT_FALSE(shadow_node->enabled());
+
+            shadow.update(200, 100, 2, 1.0f, true);
+            EXPECT_TRUE(shadow_node->enabled());
+            shadow.update(200, 100, 2, 0.0f, true);
+            EXPECT_FALSE(shadow_node->enabled());
+
+            shadow.update(200, 100, 2, 1.0f, true);
+            EXPECT_TRUE(shadow_node->enabled());
+            shadow.update(200, 100, 2, 1.0f, true, 0.0f, 2.0f, nullptr, 0.0);
+            EXPECT_FALSE(shadow_node->enabled());
         }
 
         struct TestShmBuffer {
@@ -936,6 +1057,90 @@ namespace frost {
 
             std::optional<wlr_box> out;
             EXPECT_FALSE(scene::intersect_clip_box(std::nullopt, wlr_box{}, 10, 20, out));
+        }
+
+        TEST(SceneOutputTest, RendersShadowNodeAndTracksHollowDamage) {
+            HeadlessSceneEnv env;
+            ASSERT_TRUE(env.init(64, 64));
+
+            scene::Rect* bg = env.scene->windows()->create_rect(64, 64, k_opaque);
+            ASSERT_NE(bg, nullptr);
+
+            scene::Tree* win = env.scene->windows()->create_tree();
+            win->set_position(20, 20);
+            Shadow shadow;
+            shadow.init(win);
+            shadow.update(24, 24, 0, 1.0f, true, 4.0f, 2.0f, nullptr, 0.5);
+            scene::Rect* body = win->create_rect(24, 24, {0.2f, 0.4f, 0.8f, 1.0f});
+            ASSERT_NE(body, nullptr);
+            ASSERT_EQ(win->children().front()->type(), scene::NodeType::Shadow);
+            auto* shadow_node = static_cast<scene::Shadow*>(win->children().front());
+
+            {
+                OutputStateGuard guard;
+                ASSERT_TRUE(env.scene_output->build_state(&guard.state));
+                EXPECT_NE(guard.state.committed & WLR_OUTPUT_STATE_BUFFER, 0U);
+                ASSERT_TRUE(wlr_output_commit_state(env.output, &guard.state));
+            }
+
+            const uint64_t gen_before = env.scene->generation();
+            shadow.update(24, 24, 0, 0.8f, false, 4.0f, 2.0f, nullptr, 0.5);
+            EXPECT_EQ(env.scene->generation(), gen_before);
+            EXPECT_TRUE(env.scene_output->needs_frame());
+            {
+                OutputStateGuard guard;
+                ASSERT_TRUE(env.scene_output->build_state(&guard.state));
+                EXPECT_NE(guard.state.committed & WLR_OUTPUT_STATE_BUFFER, 0U);
+                ASSERT_TRUE(wlr_output_commit_state(env.output, &guard.state));
+            }
+
+            scene::Shadow::Config zero_alpha_cfg{
+                .x = shadow_node->x(),
+                .y = shadow_node->y(),
+                .width = shadow_node->width(),
+                .height = shadow_node->height(),
+                .caster_box = shadow_node->caster_box(),
+                .caster_radius = shadow_node->caster_radius(),
+                .cutout_box = shadow_node->cutout_box(),
+                .cutout_radius = shadow_node->cutout_radius(),
+                .corner_power = shadow_node->corner_power(),
+                .softness = shadow_node->softness(),
+                .color = {0.0f, 0.0f, 0.0f, 0.0f},
+                .clip = shadow_node->clip(),
+            };
+            shadow_node->configure(zero_alpha_cfg);
+            EXPECT_EQ(env.scene->generation(), gen_before);
+            EXPECT_TRUE(env.scene_output->needs_frame());
+            {
+                OutputStateGuard guard;
+                ASSERT_TRUE(env.scene_output->build_state(&guard.state));
+                EXPECT_NE(guard.state.committed & WLR_OUTPUT_STATE_BUFFER, 0U);
+                ASSERT_TRUE(wlr_output_commit_state(env.output, &guard.state));
+            }
+
+            scene::Shadow::Config degenerate_cfg = zero_alpha_cfg;
+            degenerate_cfg.caster_box = {.x = 0, .y = 0, .width = 0, .height = 0};
+            degenerate_cfg.color = {0.0f, 0.0f, 0.0f, 0.5f};
+            shadow_node->configure(degenerate_cfg);
+            EXPECT_FALSE(env.scene_output->needs_frame());
+
+            shadow.update(24, 24, 0, 1.0f, true, 4.0f, 2.0f, nullptr, 0.5);
+            EXPECT_TRUE(env.scene_output->needs_frame());
+            {
+                OutputStateGuard guard;
+                ASSERT_TRUE(env.scene_output->build_state(&guard.state));
+                EXPECT_NE(guard.state.committed & WLR_OUTPUT_STATE_BUFFER, 0U);
+                ASSERT_TRUE(wlr_output_commit_state(env.output, &guard.state));
+            }
+
+            shadow.hide();
+            EXPECT_TRUE(env.scene_output->needs_frame());
+            {
+                OutputStateGuard guard;
+                ASSERT_TRUE(env.scene_output->build_state(&guard.state));
+                EXPECT_NE(guard.state.committed & WLR_OUTPUT_STATE_BUFFER, 0U);
+                ASSERT_TRUE(wlr_output_commit_state(env.output, &guard.state));
+            }
         }
 
     }

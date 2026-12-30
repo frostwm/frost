@@ -112,12 +112,15 @@ namespace frost {
         scene::Tree* m_content_tree = nullptr;
         std::vector<Buffer> m_buffers;
         Border m_border;
+        Shadow m_shadow;
         std::array<float, 4> m_border_color{0.0f, 0.0f, 0.0f, 0.0f};
         wlr_box m_box{};
         std::optional<wlr_box> m_clip;
+        std::optional<wlr_box> m_output_box;
         int m_border_width = 0;
         int m_corner_radius = 0;
         float m_corner_power = 2.0f;
+        bool m_shadow_active = false;
         bool m_is_floating = false;
         Spring m_spring{1.0, {.stiffness = 1000.0, .damping_ratio = 1.0, .pos_epsilon = 0.005, .vel_epsilon = 0.05}};
         TimePoint m_last_time{};

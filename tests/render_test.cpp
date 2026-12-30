@@ -2,6 +2,7 @@
 #include "frost/render/color.hpp"
 #include "frost/render/egl.hpp"
 #include "frost/render/formats.hpp"
+#include "frost/render/pass.hpp"
 #include "frost/render/renderer.hpp"
 #include "frost/render/shader.hpp"
 #include "frost/util.hpp"
@@ -46,10 +47,10 @@ namespace frost::render {
         struct TestShmBuffer {
             static constexpr int k_width = 8;
             static constexpr int k_height = 4;
-            static constexpr size_t k_stride = static_cast<size_t>(k_width) * 4U;
 
             wlr_buffer base{};
-            std::array<uint8_t, k_stride* static_cast<size_t>(k_height)> pixels{};
+            size_t stride = 0;
+            std::vector<uint8_t> pixels;
 
             static void impl_destroy(wlr_buffer* wlr_buf) {
                 auto* self = reinterpret_cast<TestShmBuffer*>(wlr_buf);
@@ -62,14 +63,14 @@ namespace frost::render {
                 auto* self = reinterpret_cast<TestShmBuffer*>(wlr_buf);
                 *data = self->pixels.data();
                 *format = DRM_FORMAT_ABGR8888;
-                *stride_out = k_stride;
+                *stride_out = self->stride;
                 return true;
             }
 
             static void impl_end_data_ptr(wlr_buffer* /*wlr_buf*/) {}
 
             [[nodiscard]] std::array<uint8_t, 4> pixel_at(int x, int y) const noexcept {
-                const size_t off = (static_cast<size_t>(y) * k_stride) + (static_cast<size_t>(x) * 4U);
+                const size_t off = (static_cast<size_t>(y) * stride) + (static_cast<size_t>(x) * 4U);
                 return {pixels[off], pixels[off + 1U], pixels[off + 2U], pixels[off + 3U]};
             }
         };
@@ -83,9 +84,12 @@ namespace frost::render {
             .end_data_ptr_access = &TestShmBuffer::impl_end_data_ptr,
         };
 
-        [[nodiscard]] std::pair<UniqueBuffer, TestShmBuffer*> make_test_shm_buffer() {
+        [[nodiscard]] std::pair<UniqueBuffer, TestShmBuffer*>
+        make_test_shm_buffer(int width = TestShmBuffer::k_width, int height = TestShmBuffer::k_height) {
             auto* raw = new TestShmBuffer();
-            wlr_buffer_init(&raw->base, &k_test_shm_buf_impl, TestShmBuffer::k_width, TestShmBuffer::k_height);
+            raw->stride = static_cast<size_t>(width) * 4U;
+            raw->pixels.resize(raw->stride * static_cast<size_t>(height), 0U);
+            wlr_buffer_init(&raw->base, &k_test_shm_buf_impl, width, height);
             return {UniqueBuffer(&raw->base), raw};
         }
 
@@ -272,6 +276,18 @@ namespace frost::render {
             EXPECT_GE(shaders.border().u_inner_radius, 0);
             EXPECT_GE(shaders.border().u_round_power, 0);
 
+            EXPECT_NE(shaders.shadow().program, 0U);
+            EXPECT_GE(shaders.shadow().u_proj, 0);
+            EXPECT_GE(shaders.shadow().u_color, 0);
+            EXPECT_GE(shaders.shadow().u_caster_center, 0);
+            EXPECT_GE(shaders.shadow().u_caster_half, 0);
+            EXPECT_GE(shaders.shadow().u_caster_radius, 0);
+            EXPECT_GE(shaders.shadow().u_cutout_center, 0);
+            EXPECT_GE(shaders.shadow().u_cutout_half, 0);
+            EXPECT_GE(shaders.shadow().u_cutout_radius, 0);
+            EXPECT_GE(shaders.shadow().u_round_power, 0);
+            EXPECT_GE(shaders.shadow().u_softness, 0);
+
             EXPECT_NE(shaders.tex_2d().program, 0U);
             EXPECT_GE(shaders.tex_2d().u_proj, 0);
             EXPECT_GE(shaders.tex_2d().u_tex_proj, 0);
@@ -305,6 +321,7 @@ namespace frost::render {
             shaders.destroy();
             EXPECT_EQ(shaders.rect().program, 0U);
             EXPECT_EQ(shaders.border().program, 0U);
+            EXPECT_EQ(shaders.shadow().program, 0U);
             EXPECT_EQ(shaders.tex_2d().program, 0U);
             EXPECT_EQ(shaders.tex_oes().program, 0U);
             EXPECT_EQ(shaders.output_encode().program, 0U);
@@ -623,6 +640,95 @@ namespace frost::render {
             }
             EXPECT_EQ(raw_buf->pixel_at(2, 2), (std::array<uint8_t, 4>{0, 0, 255, 255}));
             EXPECT_EQ(raw_buf->pixel_at(6, 2), (std::array<uint8_t, 4>{255, 0, 0, 255}));
+        }
+
+        TEST(PassTest, ShadowCutsOutInteriorDecaysSmoothlyAndRespectsLinearPath) {
+            const test::ScopedEnv force_sw("WLR_RENDERER_FORCE_SOFTWARE", "1");
+
+            const UniqueRenderer renderer(Renderer::create(nullptr));
+            ASSERT_NE(renderer, nullptr);
+
+            constexpr int size = 48;
+            const auto [buf, raw_buf] = make_test_shm_buffer(size, size);
+
+            const wlr_render_rect_options white_bg{
+                .box = {.x = 0, .y = 0, .width = size, .height = size},
+                .color = {.r = 1.0f, .g = 1.0f, .b = 1.0f, .a = 1.0f},
+                .clip = nullptr,
+                .blend_mode = WLR_RENDER_BLEND_MODE_NONE,
+            };
+
+            const ShadowOptions shadow_opts{
+                .outer_box = {.x = 0, .y = 0, .width = size, .height = size},
+                .caster_box = {.x = 14, .y = 14, .width = 20, .height = 20},
+                .cutout_box = {.x = 14, .y = 14, .width = 20, .height = 20},
+                .color = {.r = 0.0f, .g = 0.0f, .b = 0.0f, .a = 0.5f},
+                .clip = nullptr,
+                .caster_radius = 4.0f,
+                .cutout_radius = 4.0f,
+                .power = 2.0f,
+                .softness = 12.0f,
+            };
+
+            const auto check_shadow_pass = [&](const wlr_buffer_pass_options* pass_opts) {
+                wlr_render_pass* wlr_pass = wlr_renderer_begin_buffer_pass(renderer.get(), buf.get(), pass_opts);
+                ASSERT_NE(wlr_pass, nullptr);
+                wlr_render_pass_add_rect(wlr_pass, &white_bg);
+                Pass::from_wlr(wlr_pass)->add_shadow(shadow_opts);
+                ASSERT_TRUE(wlr_render_pass_submit(wlr_pass));
+
+                EXPECT_EQ(raw_buf->pixel_at(24, 24), (std::array<uint8_t, 4>{255, 255, 255, 255}));
+
+                const uint8_t near_edge = raw_buf->pixel_at(34, 24)[0];
+                const uint8_t mid_near = raw_buf->pixel_at(36, 24)[0];
+                const uint8_t mid_far = raw_buf->pixel_at(39, 24)[0];
+                const uint8_t near_tail = raw_buf->pixel_at(43, 24)[0];
+                EXPECT_LT(near_edge, mid_near);
+                EXPECT_LT(mid_near, mid_far);
+                EXPECT_LT(mid_far, near_tail);
+                EXPECT_LT(near_tail, 255U);
+
+                EXPECT_EQ(raw_buf->pixel_at(47, 24), (std::array<uint8_t, 4>{255, 255, 255, 255}));
+            };
+
+            check_shadow_pass(nullptr);
+
+            const UniqueColorTransform identity = make_scale_transform(1.0f);
+            ASSERT_NE(identity, nullptr);
+            const wlr_buffer_pass_options linear_opts{
+                .timer = nullptr,
+                .color_transform = identity.get(),
+                .signal_timeline = nullptr,
+                .signal_point = 0,
+            };
+            check_shadow_pass(&linear_opts);
+
+            {
+                ShadowOptions offset_opts = shadow_opts;
+                offset_opts.caster_box.y += 4;
+                offset_opts.power = 3.0f;
+                wlr_render_pass* wlr_pass = wlr_renderer_begin_buffer_pass(renderer.get(), buf.get(), nullptr);
+                ASSERT_NE(wlr_pass, nullptr);
+                wlr_render_pass_add_rect(wlr_pass, &white_bg);
+                Pass::from_wlr(wlr_pass)->add_shadow(offset_opts);
+                ASSERT_TRUE(wlr_render_pass_submit(wlr_pass));
+
+                EXPECT_EQ(raw_buf->pixel_at(24, 24), (std::array<uint8_t, 4>{255, 255, 255, 255}));
+                EXPECT_LT(raw_buf->pixel_at(24, 35)[0], raw_buf->pixel_at(24, 12)[0]);
+            }
+
+            {
+                ShadowOptions degenerate_opts = shadow_opts;
+                degenerate_opts.caster_box = {.x = 24, .y = 24, .width = 0, .height = 0};
+                degenerate_opts.cutout_box = {};
+                wlr_render_pass* wlr_pass = wlr_renderer_begin_buffer_pass(renderer.get(), buf.get(), nullptr);
+                ASSERT_NE(wlr_pass, nullptr);
+                wlr_render_pass_add_rect(wlr_pass, &white_bg);
+                Pass::from_wlr(wlr_pass)->add_shadow(degenerate_opts);
+                ASSERT_TRUE(wlr_render_pass_submit(wlr_pass));
+
+                EXPECT_EQ(raw_buf->pixel_at(24, 24), (std::array<uint8_t, 4>{255, 255, 255, 255}));
+            }
         }
 
         TEST_F(ColorLutCacheTest, CachesTransformsAndClearsCleanly) {

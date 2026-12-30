@@ -88,6 +88,7 @@ namespace frost {
         [[nodiscard]] bool is_urgent() const noexcept { return m_urgent; }
         [[nodiscard]] bool is_slide_hidden() const noexcept { return m_slide_hidden; }
         [[nodiscard]] bool has_visible_borders() const noexcept;
+        [[nodiscard]] bool has_visible_shadow() const noexcept;
         [[nodiscard]] const std::array<float, 4>& border_color(const BorderConfig& cfg) const noexcept;
         [[nodiscard]] int corner_radius() const noexcept;
         [[nodiscard]] float corner_power() const noexcept;
@@ -213,6 +214,8 @@ namespace frost {
         void cancel_bell_timer() noexcept;
         [[nodiscard]] const LayoutConfig& layout_config() const noexcept;
         [[nodiscard]] bool is_smart_borderless() const noexcept;
+        [[nodiscard]] std::optional<wlr_box> shadow_clip(int render_x, int render_y) const noexcept;
+        void sync_shadow(int w, int h, int render_x, int render_y, double p, double scale, bool show_borders) noexcept;
 
         std::optional<wlr_box> m_slide_clip;
         bool m_slide_hidden = false;
@@ -232,6 +235,7 @@ namespace frost {
         std::string m_app_id;
         wlr_ext_foreign_toplevel_handle_v1* m_ext_toplevel_handle = nullptr;
         Border m_border;
+        Shadow m_shadow;
     };
 
 }

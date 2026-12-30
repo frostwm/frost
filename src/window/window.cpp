@@ -53,6 +53,7 @@ namespace frost {
         m_scene_tree = tree;
         m_scene_tree->set_window(this);
         m_border.init(m_scene_tree);
+        m_shadow.init(m_scene_tree);
     }
 
     void Window::clamp_size(int& w, int& h, int min_w, int min_h, int max_w, int max_h) noexcept {
@@ -131,6 +132,7 @@ namespace frost {
         m_urgent = false;
         cancel_bell_timer();
         m_border.hide();
+        m_shadow.hide();
         if (auto* target = clip_target()) {
             target->set_round_clip(std::nullopt);
         }
@@ -476,6 +478,13 @@ namespace frost {
         }
         m_scene_tree->set_position(render_x, render_y);
         m_compositor.update_popup_positions(m_scene_tree);
+        if (is_mapped() && !is_floating() && !m_slide_clip && m_shadow.is_enabled() && has_visible_shadow()) {
+            const wlr_box box = visible_box();
+            const double p = m_animation.open_progress();
+            const double scale = open_close_scale(p);
+            sync_shadow(scaled_extent(box.width, scale), scaled_extent(box.height, scale), render_x, render_y, p, scale,
+                        has_visible_borders());
+        }
     }
 
     void Window::apply_animated_position() noexcept {
@@ -674,6 +683,17 @@ namespace frost {
         return !is_smart_borderless();
     }
 
+    bool Window::has_visible_shadow() const noexcept {
+        if (m_fullscreen || is_pending_center() ||
+            (is_pending_move() && !m_border.is_enabled() && !m_shadow.is_enabled())) {
+            return false;
+        }
+        if (m_workspace && m_workspace->is_occluded_tiled(this)) {
+            return false;
+        }
+        return !is_smart_borderless();
+    }
+
     int Window::corner_radius() const noexcept {
         if (m_fullscreen || is_smart_borderless()) {
             return 0;
@@ -717,13 +737,51 @@ namespace frost {
         });
     }
 
+    std::optional<wlr_box> Window::shadow_clip(int render_x, int render_y) const noexcept {
+        std::optional<wlr_box> clip = m_slide_clip;
+        if (!is_floating()) {
+            if (const Output* out = output(); out && out->is_enabled()) {
+                const wlr_box out_box = out->layout_box();
+                if (out_box.width > 0 && out_box.height > 0) {
+                    const wlr_box out_clip{
+                        .x = out_box.x - render_x,
+                        .y = out_box.y - render_y,
+                        .width = out_box.width,
+                        .height = out_box.height,
+                    };
+                    if (clip) {
+                        wlr_box combined{};
+                        if (!wlr_box_intersection(&combined, &*clip, &out_clip)) {
+                            return wlr_box{};
+                        }
+                        clip = combined;
+                    } else {
+                        clip = out_clip;
+                    }
+                }
+            }
+        }
+        return clip;
+    }
+
+    void Window::sync_shadow(int w, int h, int render_x, int render_y, double p, double scale,
+                             bool show_borders) noexcept {
+        const auto sclip = shadow_clip(render_x, render_y);
+        const int bw = show_borders ? layout_config().border.width : 0;
+        const float radius = static_cast<float>(corner_radius() * scale);
+        m_shadow.update(w, h, bw, static_cast<float>(p), m_activated, radius, corner_power(), sclip ? &*sclip : nullptr,
+                        scale);
+    }
+
     void Window::update_borders() noexcept {
         if (!is_mapped()) {
             m_border.hide();
+            m_shadow.hide();
             update_round_clip();
             return;
         }
-        if (!m_fullscreen && (is_pending_center() || (is_pending_move() && !m_border.is_enabled()))) {
+        if (!m_fullscreen &&
+            (is_pending_center() || (is_pending_move() && !m_border.is_enabled() && !m_shadow.is_enabled()))) {
             return;
         }
 
@@ -733,19 +791,33 @@ namespace frost {
 
         update_round_clip();
 
-        if (!has_visible_borders()) {
-            m_border.hide();
-            return;
-        }
-
         const double p = m_animation.open_progress();
         const double scale = open_close_scale(p);
+        const int scaled_w = scaled_extent(m_border_width, scale);
+        const int scaled_h = scaled_extent(m_border_height, scale);
         const auto& border_cfg = layout_config().border;
-        const auto& color = border_color(border_cfg);
         const float radius = static_cast<float>(corner_radius() * scale);
+        const float power = corner_power();
+        const wlr_box* slide_clip = m_slide_clip ? &*m_slide_clip : nullptr;
+        const bool show_borders = has_visible_borders();
 
-        m_border.update(scaled_extent(m_border_width, scale), scaled_extent(m_border_height, scale), border_cfg.width,
-                        color, static_cast<float>(p), radius, corner_power(), m_slide_clip ? &*m_slide_clip : nullptr);
+        if (show_borders) {
+            const auto& color = border_color(border_cfg);
+            m_border.update(scaled_w, scaled_h, border_cfg.width, color, static_cast<float>(p), radius, power,
+                            slide_clip);
+        } else {
+            m_border.hide();
+        }
+
+        if (has_visible_shadow()) {
+            const int render_x =
+                m_animation.base_x() + (m_animation.is_opening() ? center_offset(m_border_width, scaled_w) : 0);
+            const int render_y =
+                m_animation.base_y() + (m_animation.is_opening() ? center_offset(m_border_height, scaled_h) : 0);
+            sync_shadow(scaled_w, scaled_h, render_x, render_y, p, scale, show_borders);
+        } else {
+            m_shadow.hide();
+        }
     }
 
     std::optional<wlr_box> Window::layout_clip() const noexcept {
@@ -829,6 +901,13 @@ namespace frost {
         int min_y = -bw;
         int max_x = geo.width + bw;
         int max_y = geo.height + bw;
+        if (has_visible_shadow()) {
+            const int pad = Shadow::default_softness;
+            min_x = std::min(min_x, -bw + Shadow::default_offset_x - pad);
+            min_y = std::min(min_y, -bw + Shadow::default_offset_y - pad);
+            max_x = std::max(max_x, geo.width + bw + Shadow::default_offset_x + pad);
+            max_y = std::max(max_y, geo.height + bw + Shadow::default_offset_y + pad);
+        }
         if (!lclip) {
             const auto [gx, gy] = geometry_offset();
             const auto* s = surface();
@@ -847,8 +926,7 @@ namespace frost {
         };
 
         wlr_box visible{};
-        if ((lclip && !wlr_box_intersection(&visible, &*lclip, &local_clip)) ||
-            !wlr_box_intersection(&visible, &outer, &local_clip)) {
+        if (!wlr_box_intersection(&visible, &outer, &local_clip)) {
             m_slide_clip = local_clip;
             m_slide_hidden = true;
             m_scene_tree->set_enabled(false);
